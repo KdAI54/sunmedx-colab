@@ -290,7 +290,7 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
       allow list: if isSignedIn() && existing().status in ['active', 'suspended'];
-      allow create: if isValidId(userId) && isVerifiedUser() &&
+      allow create: if isValidId(userId) && isSignedIn() &&
         isValidUserPublic(incoming()) &&
         incoming().uid == userId &&
         incoming().createdAt == request.time &&
@@ -298,7 +298,7 @@ service cloud.firestore {
           (isOwner(userId) && (isValidSelfAssignedRole(incoming().role) || (isSuperAdminToken() && incoming().role == 'superadmin'))) ||
           isSuperAdmin()
         );
-      allow update: if isValidId(userId) && isVerifiedUser() &&
+      allow update: if isValidId(userId) && isSignedIn() &&
         isValidUserPublic(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
@@ -324,7 +324,7 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isSuperAdmin());
         allow list: if isOwner(userId) || isSuperAdminToken();
-        allow create: if isValidId(userId) && isValidId(docId) && isVerifiedUser() &&
+        allow create: if isValidId(userId) && isValidId(docId) && isSignedIn() &&
           isValidUserPrivate(incoming()) &&
           incoming().uid == userId &&
           (
@@ -336,7 +336,7 @@ service cloud.firestore {
               (!('totalWithdrawn' in incoming()) || incoming().totalWithdrawn == 0)
             )
           );
-        allow update: if isValidId(userId) && isValidId(docId) && isVerifiedUser() &&
+        allow update: if isValidId(userId) && isValidId(docId) && isSignedIn() &&
           isValidUserPrivate(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time &&
@@ -359,13 +359,13 @@ service cloud.firestore {
         existing().ownerId == request.auth.uid ||
         isSuperAdminToken()
       );
-      allow create: if isValidId(colabId) && isVerifiedUser() &&
+      allow create: if isValidId(colabId) && isSignedIn() &&
         isValidColab(incoming()) &&
         (incoming().ownerId == request.auth.uid || isSuperAdmin()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         getUserRole() in ['contributor', 'owner', 'orgadmin', 'superadmin'];
-      allow update: if isValidId(colabId) && isVerifiedUser() &&
+      allow update: if isValidId(colabId) && isSignedIn() &&
         isValidColab(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
@@ -396,7 +396,7 @@ service cloud.firestore {
       match /hypotheses/{hypothesisId} {
         allow get: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn();
         allow list: if isSignedIn() && existing().colabId == colabId;
-        allow create: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+        allow create: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn() &&
           isValidHypothesis(incoming(), colabId) &&
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/colabs/$(colabId)) &&
@@ -407,7 +407,7 @@ service cloud.firestore {
               get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid
             )
           );
-        allow update: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+        allow update: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn() &&
           isValidHypothesis(incoming(), colabId) &&
           incoming().authorId == existing().authorId &&
           incoming().colabId == existing().colabId &&
@@ -421,7 +421,7 @@ service cloud.firestore {
               incoming().upvotes <= existing().upvotes + 1
             )
           );
-        allow delete: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+        allow delete: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn() &&
           (isOwner(existing().authorId) || isSuperAdmin());
       }
 
@@ -429,19 +429,19 @@ service cloud.firestore {
       match /insights/{insightId} {
         allow get: if isValidId(colabId) && isValidId(insightId) && isSignedIn();
         allow list: if isSignedIn() && existing().colabId == colabId;
-        allow create: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+        allow create: if isValidId(colabId) && isValidId(insightId) && isSignedIn() &&
           isValidInsight(incoming(), colabId) &&
           (incoming().authorId == request.auth.uid || isSuperAdmin()) &&
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/colabs/$(colabId));
-        allow update: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+        allow update: if isValidId(colabId) && isValidId(insightId) && isSignedIn() &&
           isValidInsight(incoming(), colabId) &&
           incoming().authorId == existing().authorId &&
           incoming().colabId == existing().colabId &&
           incoming().createdAt == existing().createdAt &&
           (isOwner(existing().authorId) || isSuperAdmin()) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'url', 'type', 'sourceLabel']);
-        allow delete: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+        allow delete: if isValidId(colabId) && isValidId(insightId) && isSignedIn() &&
           (isOwner(existing().authorId) || isSuperAdmin());
       }
 
@@ -458,7 +458,7 @@ service cloud.firestore {
           existing().colabOwnerId == request.auth.uid ||
           isSuperAdminToken()
         );
-        allow create: if isValidId(colabId) && isValidId(deliverableId) && isVerifiedUser() &&
+        allow create: if isValidId(colabId) && isValidId(deliverableId) && isSignedIn() &&
           isValidDeliverable(incoming(), colabId) &&
           incoming().status == 'Pending Review' &&
           incoming().createdAt == request.time &&
@@ -471,7 +471,7 @@ service cloud.firestore {
               get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid
             )
           );
-        allow update: if isValidId(colabId) && isValidId(deliverableId) && isVerifiedUser() &&
+        allow update: if isValidId(colabId) && isValidId(deliverableId) && isSignedIn() &&
           isValidDeliverable(incoming(), colabId) &&
           incoming().authorId == existing().authorId &&
           incoming().colabId == existing().colabId &&
@@ -496,11 +496,11 @@ service cloud.firestore {
         existing().status == 'active' ||
         isSuperAdminToken()
       );
-      allow create: if isValidId(orgId) && isVerifiedUser() &&
+      allow create: if isValidId(orgId) && isSignedIn() &&
         isValidOrganization(incoming()) &&
         incoming().adminId == request.auth.uid &&
         incoming().createdAt == request.time;
-      allow update: if isValidId(orgId) && isVerifiedUser() &&
+      allow update: if isValidId(orgId) && isSignedIn() &&
         isValidOrganization(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -529,12 +529,12 @@ service cloud.firestore {
         existing().payeeId == request.auth.uid ||
         isSuperAdminToken()
       );
-      allow create: if isValidId(paymentId) && isVerifiedUser() &&
+      allow create: if isValidId(paymentId) && isSignedIn() &&
         isValidPayment(incoming()) &&
         incoming().payerId == request.auth.uid &&
         incoming().status == 'escrowed' &&
         incoming().createdAt == request.time;
-      allow update: if isValidId(paymentId) && isVerifiedUser() &&
+      allow update: if isValidId(paymentId) && isSignedIn() &&
         isValidPayment(incoming()) &&
         incoming().payerId == existing().payerId &&
         incoming().colabId == existing().colabId &&
@@ -558,7 +558,7 @@ service cloud.firestore {
     match /notifications/{userId}/items/{itemId} {
       allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
       allow list: if isOwner(userId) && existing().userId == userId;
-      allow create: if isValidId(userId) && isValidId(itemId) && isVerifiedUser() &&
+      allow create: if isValidId(userId) && isValidId(itemId) && isSignedIn() &&
         isValidNotification(incoming(), userId) &&
         incoming().createdAt == request.time;
       allow update: if isValidId(userId) && isValidId(itemId) && isOwner(userId) &&

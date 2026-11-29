@@ -120,7 +120,7 @@ export function HomeFeed({
                 className="h-11 px-4 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
-                <span>Sign in with Google</span>
+                <span>Sign In</span>
               </button>
             )}
             <button
@@ -159,15 +159,15 @@ export function HomeFeed({
       {!isAuthenticated && (
         <div className="rounded-xl bg-white dark:bg-[#111827] border border-cyan-200 dark:border-cyan-900/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
           <p className="text-slate-700 dark:text-slate-300">
-            Browsing preview challenges. Sign in with Google to sync live Firestore
-            updates, submit deliverables, and access your workspace.
+            Browsing preview challenges. Sign in with Google or Email to sync
+            live Firestore updates, submit deliverables, and access your workspace.
           </p>
           <button
             type="button"
             onClick={onSignIn}
             className="h-9 px-4 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Sign in with Google
+            Sign In
           </button>
         </div>
       )}

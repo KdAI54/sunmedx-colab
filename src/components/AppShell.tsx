@@ -214,7 +214,7 @@ export function AppShell({
               className="w-full h-10 px-3.5 rounded-lg bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
-              <span>Sign in with Google</span>
+              <span>Sign In</span>
             </button>
           )}
         </div>

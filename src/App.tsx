@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import type {
   Colab,
@@ -64,6 +73,7 @@ import { AlertsScreen } from './components/AlertsScreen';
 import { ProfileScreen } from './components/ProfileScreen';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SetupWizard } from './components/SetupWizard';
+import { AuthModal } from './components/AuthModal';
 
 const STORAGE_KEYS = {
   darkMode: 'sunmedx_dark_mode',
@@ -142,12 +152,16 @@ export default function App() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('problem');
   const [isFeedLoading, setIsFeedLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authInfo, setAuthInfo] = useState<string | null>(null);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, durationMs = 3400) => {
     setToastMessage(msg);
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3400);
+    }, durationMs);
   }, []);
 
   // Sync dark mode class on <html>
@@ -373,21 +387,171 @@ export default function App() {
     enrichedColabs[0] ??
     null;
 
-  const handleSignIn = async () => {
+  const mapAuthError = (error: unknown): string | null => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      msg.includes('popup-closed-by-user')
+    ) {
+      return null;
+    }
+
+    if (code === 'auth/unauthorized-domain') {
+      return `Domain "${window.location.hostname}" is not authorized. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Sign-in popup was blocked by your browser. Please allow popups or sign in with Email & Password below.';
+    }
+    if (
+      code === 'auth/invalid-api-key' ||
+      code === 'auth/api-key-not-valid' ||
+      msg.includes('api-key-not-valid')
+    ) {
+      return 'Firebase API key is invalid or blocked by referrer/API restrictions in Google Cloud Console.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'This sign-in provider is not enabled yet in Firebase Console → Authentication → Sign-in method.';
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return 'Invalid email or password. Double-check your credentials or click Forgot password.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Switch to the Sign In tab.';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password is too weak. Use at least 6 characters.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many attempts. Please wait a moment and try again.';
+    }
+    return `Authentication failed${code ? ` (${code})` : ''}: ${msg}`;
+  };
+
+  const handleOpenSignIn = () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setIsAuthModalOpen(true);
+  };
+
+  const handleGoogleSignIn = async () => {
     if (!isFirebaseConfigured || !auth) {
-      showToast(
+      setAuthError(
         'Firebase API key is not configured. Set FIREBASE_API_KEY in Cloudflare Worker Variables or VITE_FIREBASE_API_KEY in build settings.'
       );
       return;
     }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthInfo(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      setIsAuthModalOpen(false);
       showToast('Welcome to SunMedX Colab');
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Sign-in cancelled';
-      if (!msg.includes('popup-closed-by-user')) {
-        showToast('Google sign-in could not complete. Please try again.');
+    } catch (error: unknown) {
+      const mapped = mapAuthError(error);
+      if (mapped) {
+        console.error('Google sign-in error:', error);
+        setAuthError(mapped);
       }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        'Firebase API key is not configured. Set FIREBASE_API_KEY in Cloudflare Worker Variables or VITE_FIREBASE_API_KEY in build settings.'
+      );
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthInfo(null);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      setIsAuthModalOpen(false);
+      showToast('Welcome back to SunMedX Colab');
+    } catch (error: unknown) {
+      const mapped = mapAuthError(error);
+      if (mapped) {
+        console.error('Email sign-in error:', error);
+        setAuthError(mapped);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailSignUp = async (
+    name: string,
+    email: string,
+    password: string
+  ) => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        'Firebase API key is not configured. Set FIREBASE_API_KEY in Cloudflare Worker Variables or VITE_FIREBASE_API_KEY in build settings.'
+      );
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthInfo(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: name });
+      try {
+        await updateUserProfileInDb(cred.user.uid, { name }, false);
+        setProfile((prev) => (prev.uid === cred.user.uid ? { ...prev, name } : prev));
+      } catch {
+        // ensureUserProfile may still be creating the initial document
+      }
+      try {
+        await sendEmailVerification(cred.user);
+      } catch {
+        // non-blocking
+      }
+      setIsAuthModalOpen(false);
+      showToast('Account created! Verification email sent.', 5000);
+    } catch (error: unknown) {
+      const mapped = mapAuthError(error);
+      if (mapped) {
+        console.error('Email sign-up error:', error);
+        setAuthError(mapped);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (email: string) => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        'Firebase API key is not configured. Set FIREBASE_API_KEY in Cloudflare Worker Variables or VITE_FIREBASE_API_KEY in build settings.'
+      );
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthInfo(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setAuthInfo(`Password reset link sent to ${email}. Check your inbox.`);
+    } catch (error: unknown) {
+      const mapped = mapAuthError(error);
+      if (mapped) setAuthError(mapped);
+    } finally {
+      setAuthBusy(false);
     }
   };
 
@@ -404,8 +568,8 @@ export default function App() {
 
   const requireAuth = (): boolean => {
     if (!isAuthenticated) {
-      showToast('Please sign in with Google to perform this action.');
-      void handleSignIn();
+      showToast('Please sign in to perform this action.');
+      handleOpenSignIn();
       return false;
     }
     if (profile.status === 'suspended') {
@@ -421,8 +585,8 @@ export default function App() {
       return;
     }
     if ((next === 'create' || next === 'wizard') && !isAuthenticated) {
-      showToast('Sign in with Google to create or configure your workspace.');
-      void handleSignIn();
+      showToast('Sign in to create or configure your workspace.');
+      handleOpenSignIn();
       return;
     }
     setScreen(next);
@@ -768,7 +932,7 @@ export default function App() {
       onToggleDark={() => setIsDark((d) => !d)}
       profile={profile}
       isAuthenticated={isAuthenticated}
-      onSignIn={handleSignIn}
+      onSignIn={handleOpenSignIn}
       onSignOut={handleSignOut}
       isOffline={isOffline}
       platformConfig={platformConfig}
@@ -791,7 +955,7 @@ export default function App() {
               colabs={enrichedColabs}
               isLoading={isFeedLoading}
               isAuthenticated={isAuthenticated}
-              onSignIn={handleSignIn}
+              onSignIn={handleOpenSignIn}
               onOpenColab={(id) => handleOpenColab(id, 'problem')}
               onStartCreate={() => handleNavigate('create')}
             />
@@ -882,6 +1046,24 @@ export default function App() {
           )}
         </>
       )}
+
+      {/* Auth Modal (Google + Email/Password) */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        isFirebaseConfigured={isFirebaseConfigured}
+        busy={authBusy}
+        error={authError}
+        info={authInfo}
+        onClose={() => setIsAuthModalOpen(false)}
+        onClearFeedback={() => {
+          setAuthError(null);
+          setAuthInfo(null);
+        }}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onResetPassword={handleResetPassword}
+      />
 
       {/* Subtle Toast Confirmation */}
       {toastMessage && (

@@ -25,8 +25,13 @@ export let auth: Auth | null = null;
 export let storage: FirebaseStorage | null = null;
 export let isFirebaseConfigured = false;
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let initPromise: Promise<boolean> | null = null;
+
+function cleanEnvVal(val?: string | null): string {
+  return (val ?? '').trim().replace(/^['"]+|['"]+$/g, '');
+}
 
 async function fetchRuntimeConfig(): Promise<RuntimeFirebaseConfig> {
   try {
@@ -60,27 +65,27 @@ export async function initFirebase(): Promise<boolean> {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? '';
+    const envApiKey = cleanEnvVal(import.meta.env.VITE_FIREBASE_API_KEY);
     let resolvedConfig = {
       ...firebaseConfig,
-      apiKey: envApiKey || firebaseConfig.apiKey || '',
+      apiKey: envApiKey || cleanEnvVal(firebaseConfig.apiKey),
     };
 
     if (!resolvedConfig.apiKey) {
       const runtimeCfg = await fetchRuntimeConfig();
       resolvedConfig = {
         ...resolvedConfig,
-        apiKey: runtimeCfg.apiKey?.trim() || '',
-        projectId: runtimeCfg.projectId?.trim() || resolvedConfig.projectId,
-        appId: runtimeCfg.appId?.trim() || resolvedConfig.appId,
-        authDomain: runtimeCfg.authDomain?.trim() || resolvedConfig.authDomain,
+        apiKey: cleanEnvVal(runtimeCfg.apiKey),
+        projectId: cleanEnvVal(runtimeCfg.projectId) || resolvedConfig.projectId,
+        appId: cleanEnvVal(runtimeCfg.appId) || resolvedConfig.appId,
+        authDomain: cleanEnvVal(runtimeCfg.authDomain) || resolvedConfig.authDomain,
         firestoreDatabaseId:
-          runtimeCfg.firestoreDatabaseId?.trim() ||
+          cleanEnvVal(runtimeCfg.firestoreDatabaseId) ||
           resolvedConfig.firestoreDatabaseId,
         storageBucket:
-          runtimeCfg.storageBucket?.trim() || resolvedConfig.storageBucket,
+          cleanEnvVal(runtimeCfg.storageBucket) || resolvedConfig.storageBucket,
         messagingSenderId:
-          runtimeCfg.messagingSenderId?.trim() ||
+          cleanEnvVal(runtimeCfg.messagingSenderId) ||
           resolvedConfig.messagingSenderId,
       };
     }

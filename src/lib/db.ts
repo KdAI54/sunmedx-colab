@@ -73,14 +73,16 @@ export async function ensureUserProfile(
       const assignedRole: UserRole = isBootstrappedAdmin
         ? 'superadmin'
         : 'contributor';
-      const displayName =
+      const rawName =
         fbUser.displayName?.trim() ||
-        fbUser.email?.split('@')[0] ||
-        'Biomedical Specialist';
+        fbUser.email?.split('@')[0]?.trim() ||
+        '';
+      const displayName =
+        rawName.length >= 2 ? rawName.slice(0, 100) : 'Biomedical Specialist';
 
       const publicDoc = {
         uid: fbUser.uid,
-        name: displayName.slice(0, 100),
+        name: displayName,
         title: isBootstrappedAdmin
           ? 'Platform Super Admin & Senior BME'
           : 'Biomedical Professional',
