@@ -1,0 +1,609 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Publicly readable biomedical professional profile (no PII such as email or bank details).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "institution": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin", "orgadmin", "owner", "contributor", "validator"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "orgId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reputation": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "reputationScore": {
+          "type": "number"
+        },
+        "specializations": {
+          "type": "array"
+        },
+        "yearsExperience": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "role", "status"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated private user PII including email, UPI/bank withdrawal info, and wallet totals.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "payoutUpiOrAccount": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "availableBalance": {
+          "type": "number"
+        },
+        "pendingPayouts": {
+          "type": "number"
+        },
+        "totalWithdrawn": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email"]
+    },
+    "Colab": {
+      "title": "Colab",
+      "description": "Collaborative biomedical challenge with escrowed bounty and deadline.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "domain": {
+          "type": "string",
+          "enum": [
+            "Biomedical Maintenance",
+            "Device Calibration",
+            "Clinical Workflow",
+            "Hospital Ops",
+            "Medical Devices",
+            "AI in Health",
+            "Sterilization",
+            "Radiology",
+            "Lab Equipment"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 4000
+        },
+        "deliverableCriteria": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000
+        },
+        "bounty": {
+          "type": "number"
+        },
+        "bountyStatus": {
+          "type": "string",
+          "enum": ["unfunded", "escrowed", "released", "disputed"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "In Progress", "Closed", "Suspended"]
+        },
+        "deadlineDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "tags": {
+          "type": "array"
+        },
+        "allowTeamCollaboration": {
+          "type": "boolean"
+        },
+        "requireNda": {
+          "type": "boolean"
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ownerRole": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ownerInstitution": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "orgId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "contributorsCount": {
+          "type": "number"
+        },
+        "contributorInitials": {
+          "type": "array"
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "attachmentSize": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "attachmentUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "disputeNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "domain",
+        "description",
+        "deliverableCriteria",
+        "bounty",
+        "bountyStatus",
+        "status",
+        "deadlineDate",
+        "ownerId",
+        "ownerName"
+      ]
+    },
+    "Hypothesis": {
+      "title": "Hypothesis",
+      "description": "Peer diagnostic hypothesis submitted under a Colab.",
+      "type": "object",
+      "properties": {
+        "colabId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "content": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "upvotes": {
+          "type": "number"
+        },
+        "upvoterIds": {
+          "type": "array"
+        },
+        "replyCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["colabId", "authorId", "authorName", "content", "upvotes"]
+    },
+    "Insight": {
+      "title": "Insight",
+      "description": "Reference link, standard, protocol, or bench data point attached to a Colab.",
+      "type": "object",
+      "properties": {
+        "colabId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Data", "Protocol", "Research", "Tool"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["colabId", "authorId", "authorName", "type", "summary"]
+    },
+    "Deliverable": {
+      "title": "Deliverable",
+      "description": "Solution deliverable uploaded for review and bounty release.",
+      "type": "object",
+      "properties": {
+        "colabId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "colabOwnerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fileSize": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Review", "Accepted", "Rejected"]
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["colabId", "colabOwnerId", "authorId", "authorName", "fileName", "summary", "status"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Hospital, clinic, or biomedical organization with linked SunMedX resources.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "Hospital",
+            "Clinic",
+            "Diagnostic Centre",
+            "Biomedical Company",
+            "Research Institution",
+            "Other"
+          ]
+        },
+        "adminId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "brandColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "teamSize": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "linkedResources": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "type", "adminId", "status"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Bounty escrow deposit and payout ledger entry.",
+      "type": "object",
+      "properties": {
+        "colabId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "colabTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "payerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payerName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "payeeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "payeeName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "grossAmount": {
+          "type": "number"
+        },
+        "platformFee": {
+          "type": "number"
+        },
+        "validatorFee": {
+          "type": "number"
+        },
+        "contributorPayout": {
+          "type": "number"
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["escrowed", "payout_pending", "completed", "disputed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["colabId", "payerId", "grossAmount", "platformFee", "status"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User-scoped notification item.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "hypothesis_added",
+            "bounty_released",
+            "contributor_joined",
+            "deliverable_submitted",
+            "colab_accepted",
+            "colab_rejected",
+            "payment_received"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "colabId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetTab": {
+          "type": "string",
+          "enum": ["problem", "hypotheses", "insights", "deliverables"]
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "type", "title", "message", "read"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Global platform fees, maintenance switch, and announcement banner.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": {
+          "type": "boolean"
+        },
+        "platformFeePercent": {
+          "type": "number"
+        },
+        "validatorFeePercent": {
+          "type": "number"
+        },
+        "minBounty": {
+          "type": "number"
+        },
+        "announcementBanner": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "featuredDomains": {
+          "type": "array"
+        }
+      },
+      "required": ["maintenanceMode", "platformFeePercent", "validatorFeePercent", "minBounty"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public biomedical profile & RBAC role."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "PII-isolated email, bank/UPI details, and wallet balances."
+    },
+    "/colabs/{colabId}": {
+      "schema": { "$ref": "#/entities/Colab" },
+      "description": "Colab bounty challenge documents."
+    },
+    "/colabs/{colabId}/hypotheses/{hypothesisId}": {
+      "schema": { "$ref": "#/entities/Hypothesis" },
+      "description": "Diagnostic hypotheses attached to a Colab."
+    },
+    "/colabs/{colabId}/insights/{insightId}": {
+      "schema": { "$ref": "#/entities/Insight" },
+      "description": "Standards links, references, and bench data points."
+    },
+    "/colabs/{colabId}/deliverables/{deliverableId}": {
+      "schema": { "$ref": "#/entities/Deliverable" },
+      "description": "Deliverable submissions for a Colab."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Hospital/clinic organizations and linked SunMedX resources."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Escrowed bounty payments and payout ledger."
+    },
+    "/notifications/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Per-user real-time notifications."
+    },
+    "/platform_config/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Platform fee percentages, maintenance mode, and banner config."
+    }
+  }
+}

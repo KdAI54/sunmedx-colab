@@ -1,0 +1,1218 @@
+import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db } from './firebase';
+import { handleFirestoreError, OperationType } from './firestoreErrors';
+import type {
+  Colab,
+  ColabDomain,
+  ColabStatus,
+  Deliverable,
+  Hypothesis,
+  Insight,
+  InsightType,
+  LinkedResource,
+  NotificationItem,
+  Organization,
+  PaymentRecord,
+  PlatformConfig,
+  UserProfile,
+  UserRole,
+} from '../types/colab';
+import {
+  computeDaysLeftLabel,
+  DEFAULT_PLATFORM_CONFIG,
+  INITIAL_COLABS,
+  INITIAL_ORGANIZATIONS,
+  SEED_USERS_DIRECTORY,
+} from '../data/seedData';
+import { calculateFees } from './payments';
+
+const SUPERADMIN_EMAIL = 'gml87518@gmail.com';
+
+function formatTimestamp(val: unknown): string {
+  if (!val) return 'Just now';
+  if (val instanceof Timestamp) {
+    const diffSec = Math.max(0, Math.floor((Date.now() - val.toMillis()) / 1000));
+    if (diffSec < 60) return 'Just now';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)} mins ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} hours ago`;
+    return `${Math.floor(diffSec / 86400)} days ago`;
+  }
+  if (typeof val === 'string') return val;
+  return 'Recently';
+}
+
+export async function ensureUserProfile(
+  fbUser: FirebaseUser
+): Promise<{ profile: UserProfile; isNewUser: boolean }> {
+  const userRef = doc(db, 'users', fbUser.uid);
+  const privateRef = doc(db, 'users', fbUser.uid, 'private', 'info');
+
+  try {
+    const snap = await getDoc(userRef);
+    const privSnap = await getDoc(privateRef);
+    const isBootstrappedAdmin =
+      fbUser.email?.toLowerCase() === SUPERADMIN_EMAIL && fbUser.emailVerified;
+
+    if (!snap.exists()) {
+      const assignedRole: UserRole = isBootstrappedAdmin
+        ? 'superadmin'
+        : 'contributor';
+      const displayName =
+        fbUser.displayName?.trim() ||
+        fbUser.email?.split('@')[0] ||
+        'Biomedical Specialist';
+
+      const publicDoc = {
+        uid: fbUser.uid,
+        name: displayName.slice(0, 100),
+        title: isBootstrappedAdmin
+          ? 'Platform Super Admin & Senior BME'
+          : 'Biomedical Professional',
+        location: 'India',
+        institution: 'SunMedX Clinical Network',
+        role: assignedRole,
+        status: 'active',
+        reputation: isBootstrappedAdmin ? 'Top Solver' : 'Rising Star',
+        reputationScore: isBootstrappedAdmin ? 940 : 120,
+        specializations: ['Biomedical Maintenance'],
+        yearsExperience: '3-5 years',
+        bio: '',
+        photoUrl: fbUser.photoURL ?? '',
+        onboardingCompleted: isBootstrappedAdmin,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const privateDoc = {
+        uid: fbUser.uid,
+        email: fbUser.email ?? 'user@sunmedx.in',
+        payoutUpiOrAccount: '',
+        availableBalance: 0,
+        pendingPayouts: 0,
+        totalWithdrawn: 0,
+        updatedAt: serverTimestamp(),
+      };
+
+      await setDoc(userRef, publicDoc);
+      await setDoc(privateRef, privateDoc);
+
+      return {
+        isNewUser: !isBootstrappedAdmin,
+        profile: {
+          uid: fbUser.uid,
+          name: publicDoc.name,
+          email: privateDoc.email,
+          title: publicDoc.title,
+          location: publicDoc.location,
+          institution: publicDoc.institution,
+          role: assignedRole,
+          status: 'active',
+          reputation: publicDoc.reputation,
+          reputationScore: publicDoc.reputationScore,
+          specializations: publicDoc.specializations,
+          yearsExperience: publicDoc.yearsExperience,
+          bio: '',
+          photoUrl: publicDoc.photoUrl,
+          onboardingCompleted: publicDoc.onboardingCompleted,
+          availableBalance: 0,
+          pendingPayouts: 0,
+          totalWithdrawn: 0,
+          baseCreated: 0,
+          baseSolved: 0,
+          baseEarned: 0,
+        },
+      };
+    }
+
+    const d = snap.data();
+    const pd = privSnap.exists() ? privSnap.data() : {};
+
+    return {
+      isNewUser: d.onboardingCompleted === false,
+      profile: {
+        uid: fbUser.uid,
+        name: String(d.name ?? fbUser.displayName ?? 'User'),
+        email: String(pd.email ?? fbUser.email ?? ''),
+        title: String(d.title ?? 'Biomedical Engineer'),
+        location: String(d.location ?? 'India'),
+        institution: String(d.institution ?? 'SunMedX Network'),
+        role: (d.role as UserRole) ?? 'contributor',
+        status: (d.status as 'active' | 'suspended') ?? 'active',
+        orgId: typeof d.orgId === 'string' ? d.orgId : undefined,
+        reputation: String(d.reputation ?? 'Rising Star'),
+        reputationScore: Number(d.reputationScore ?? 100),
+        specializations: Array.isArray(d.specializations)
+          ? (d.specializations as string[])
+          : [],
+        yearsExperience: String(d.yearsExperience ?? '3-5 years'),
+        bio: String(d.bio ?? ''),
+        photoUrl: typeof d.photoUrl === 'string' ? d.photoUrl : undefined,
+        onboardingCompleted: Boolean(d.onboardingCompleted ?? true),
+        availableBalance: Number(pd.availableBalance ?? 0),
+        pendingPayouts: Number(pd.pendingPayouts ?? 0),
+        totalWithdrawn: Number(pd.totalWithdrawn ?? 0),
+        payoutUpiOrAccount:
+          typeof pd.payoutUpiOrAccount === 'string'
+            ? pd.payoutUpiOrAccount
+            : undefined,
+        baseCreated: 0,
+        baseSolved: 0,
+        baseEarned: Number(pd.availableBalance ?? 0),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
+  }
+}
+
+export async function seedInitialFirestoreData(
+  fbUser: FirebaseUser,
+  userRole: UserRole
+): Promise<void> {
+  if (userRole !== 'superadmin') return;
+
+  try {
+    const existingColabs = await getDocs(collection(db, 'colabs'));
+    if (!existingColabs.empty) return;
+
+    const batch = writeBatch(db);
+
+    // Seed Platform Config
+    batch.set(doc(db, 'platform_config', 'settings'), {
+      ...DEFAULT_PLATFORM_CONFIG,
+      updatedAt: serverTimestamp(),
+    });
+
+    // Seed Sample Organizations
+    for (const org of INITIAL_ORGANIZATIONS) {
+      batch.set(doc(db, 'organizations', org.id), {
+        name: org.name,
+        type: org.type,
+        adminId: fbUser.uid,
+        adminEmail: org.adminEmail,
+        brandColor: org.brandColor,
+        teamSize: org.teamSize,
+        status: org.status,
+        linkedResources: org.linkedResources,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Seed Sample Directory Users (excluding current user)
+    for (const u of SEED_USERS_DIRECTORY) {
+      if (u.email === fbUser.email) continue;
+      batch.set(doc(db, 'users', u.uid), {
+        uid: u.uid,
+        name: u.name,
+        title: u.title,
+        location: u.location,
+        institution: u.institution,
+        role: u.role,
+        status: u.status,
+        orgId: u.orgId,
+        reputation: u.reputation,
+        reputationScore: u.reputationScore,
+        specializations: ['Biomedical Maintenance'],
+        onboardingCompleted: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Seed 4 Sample Colabs
+    for (const colab of INITIAL_COLABS) {
+      const ownerId =
+        colab.id === 'colab-ventilator-pm' ? fbUser.uid : colab.ownerId;
+      const ownerName =
+        colab.id === 'colab-ventilator-pm'
+          ? fbUser.displayName || colab.ownerName
+          : colab.ownerName;
+
+      batch.set(doc(db, 'colabs', colab.id), {
+        title: colab.title,
+        domain: colab.domain,
+        description: colab.description,
+        deliverableCriteria: colab.deliverableCriteria,
+        bounty: colab.bounty,
+        bountyStatus: colab.bountyStatus,
+        status: colab.status,
+        deadlineDate: colab.deadlineDate,
+        tags: colab.tags,
+        allowTeamCollaboration: colab.allowTeamCollaboration,
+        requireNda: colab.requireNda,
+        featured: Boolean(colab.featured),
+        ownerId,
+        ownerName,
+        ownerRole: colab.ownerRole,
+        ownerInstitution: colab.ownerInstitution,
+        orgId: colab.orgId ?? 'org-sunmedx-hq',
+        contributorsCount: colab.contributorsCount,
+        contributorInitials: colab.contributorInitials,
+        attachmentName: colab.attachmentName ?? '',
+        attachmentSize: colab.attachmentSize ?? '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    // Seed subcollections after parent colabs exist (so Master Gate exists() passes)
+    const subBatch = writeBatch(db);
+    for (const colab of INITIAL_COLABS) {
+      const resolvedOwnerId =
+        colab.id === 'colab-ventilator-pm' ? fbUser.uid : colab.ownerId;
+
+      for (const h of colab.hypotheses) {
+        subBatch.set(doc(db, 'colabs', colab.id, 'hypotheses', h.id), {
+          colabId: colab.id,
+          authorId: h.authorId,
+          authorName: h.authorName,
+          authorRole: h.authorRole,
+          content: h.content,
+          upvotes: h.upvotes,
+          upvoterIds: [],
+          replyCount: h.replyCount ?? 0,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const ins of colab.insights) {
+        subBatch.set(doc(db, 'colabs', colab.id, 'insights', ins.id), {
+          colabId: colab.id,
+          authorId: ins.authorId,
+          authorName: ins.authorName,
+          type: ins.type,
+          title: ins.title,
+          summary: ins.summary,
+          url: ins.url ?? '',
+          sourceLabel: ins.sourceLabel,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const del of colab.deliverables) {
+        subBatch.set(doc(db, 'colabs', colab.id, 'deliverables', del.id), {
+          colabId: colab.id,
+          colabOwnerId: resolvedOwnerId,
+          authorId: del.authorId,
+          authorName: del.authorName,
+          authorRole: del.authorRole,
+          fileName: del.fileName,
+          fileSize: del.fileSize,
+          fileUrl: del.fileUrl ?? '',
+          summary: del.summary,
+          status: del.status,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    // Seed initial notifications for superadmin
+    subBatch.set(doc(db, 'notifications', fbUser.uid, 'items', 'notif-seed-1'), {
+      userId: fbUser.uid,
+      type: 'deliverable_submitted',
+      title: 'Deliverable submitted for review',
+      message:
+        'Priya Krishnan uploaded "Ventilator_PM_Digital_SOP_Bundle.json" on "Ventilator PM checklist automation".',
+      colabId: 'colab-ventilator-pm',
+      targetTab: 'deliverables',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    subBatch.set(doc(db, 'notifications', fbUser.uid, 'items', 'notif-seed-2'), {
+      userId: fbUser.uid,
+      type: 'hypothesis_added',
+      title: 'New hypothesis on your Colab',
+      message:
+        'Priya Krishnan shared a QR asset-tag checklist hypothesis on "Ventilator PM checklist automation".',
+      colabId: 'colab-ventilator-pm',
+      targetTab: 'hypotheses',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+
+    await subBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'colabs');
+  }
+}
+
+export function listenToColabs(
+  currentUid: string,
+  userRole: UserRole,
+  callback: (colabs: Colab[]) => void
+): Unsubscribe {
+  const colabsRef = collection(db, 'colabs');
+  const q =
+    userRole === 'superadmin'
+      ? query(colabsRef)
+      : query(colabsRef, where('status', 'in', ['Open', 'In Progress', 'Closed']));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Colab[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const deadlineDate = String(d.deadlineDate ?? '');
+        const ownerId = String(d.ownerId ?? '');
+        return {
+          id: docSnap.id,
+          title: String(d.title ?? ''),
+          domain: d.domain as ColabDomain,
+          description: String(d.description ?? ''),
+          deliverableCriteria: String(d.deliverableCriteria ?? ''),
+          bounty: Number(d.bounty ?? 0),
+          bountyStatus: (d.bountyStatus as Colab['bountyStatus']) ?? 'escrowed',
+          status: (d.status as ColabStatus) ?? 'Open',
+          deadlineDate,
+          daysLeftLabel: computeDaysLeftLabel(deadlineDate),
+          tags: Array.isArray(d.tags) ? (d.tags as string[]) : [],
+          contributorsCount: Number(d.contributorsCount ?? 1),
+          contributorInitials: Array.isArray(d.contributorInitials)
+            ? (d.contributorInitials as string[])
+            : ['SM'],
+          allowTeamCollaboration: Boolean(d.allowTeamCollaboration ?? true),
+          requireNda: Boolean(d.requireNda ?? false),
+          featured: Boolean(d.featured ?? false),
+          ownerId,
+          ownerName: String(d.ownerName ?? 'Biomedical Engineer'),
+          ownerRole: String(d.ownerRole ?? 'Colab Owner'),
+          ownerInstitution: String(d.ownerInstitution ?? 'SunMedX Network'),
+          orgId: typeof d.orgId === 'string' ? d.orgId : undefined,
+          isOwner: ownerId === currentUid,
+          attachmentName:
+            typeof d.attachmentName === 'string' && d.attachmentName
+              ? d.attachmentName
+              : undefined,
+          attachmentSize:
+            typeof d.attachmentSize === 'string' && d.attachmentSize
+              ? d.attachmentSize
+              : undefined,
+          attachmentUrl:
+            typeof d.attachmentUrl === 'string' && d.attachmentUrl
+              ? d.attachmentUrl
+              : undefined,
+          disputeNotes:
+            typeof d.disputeNotes === 'string' ? d.disputeNotes : undefined,
+          hypotheses: [],
+          insights: [],
+          deliverables: [],
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+
+      list.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+      callback(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'colabs');
+    }
+  );
+}
+
+export function listenToColabWorkspace(
+  colabId: string,
+  currentUid: string,
+  colabOwnerId: string,
+  userRole: UserRole,
+  callbacks: {
+    onHypotheses: (items: Hypothesis[]) => void;
+    onInsights: (items: Insight[]) => void;
+    onDeliverables: (items: Deliverable[]) => void;
+  }
+): () => void {
+  const hypQuery = query(
+    collection(db, 'colabs', colabId, 'hypotheses'),
+    where('colabId', '==', colabId)
+  );
+  const insQuery = query(
+    collection(db, 'colabs', colabId, 'insights'),
+    where('colabId', '==', colabId)
+  );
+
+  // Deliverables query adheres strictly to firestore.rules allow list
+  const delRef = collection(db, 'colabs', colabId, 'deliverables');
+  const delQuery =
+    userRole === 'superadmin'
+      ? query(delRef)
+      : colabOwnerId === currentUid
+      ? query(delRef, where('colabOwnerId', '==', currentUid))
+      : query(delRef, where('authorId', '==', currentUid));
+
+  const unsubHyp = onSnapshot(
+    hypQuery,
+    (snap) => {
+      const items: Hypothesis[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        const upvoterIds = Array.isArray(d.upvoterIds)
+          ? (d.upvoterIds as string[])
+          : [];
+        return {
+          id: dSnap.id,
+          colabId,
+          authorId: String(d.authorId ?? ''),
+          authorName: String(d.authorName ?? 'Contributor'),
+          authorRole: String(d.authorRole ?? 'Biomedical Engineer'),
+          content: String(d.content ?? ''),
+          timestamp: formatTimestamp(d.createdAt),
+          upvotes: Number(d.upvotes ?? 0),
+          upvoterIds,
+          replyCount: Number(d.replyCount ?? 0),
+          upvotedByMe: upvoterIds.includes(currentUid),
+        };
+      });
+      callbacks.onHypotheses(items);
+    },
+    (error) =>
+      handleFirestoreError(
+        error,
+        OperationType.LIST,
+        `colabs/${colabId}/hypotheses`
+      )
+  );
+
+  const unsubIns = onSnapshot(
+    insQuery,
+    (snap) => {
+      const items: Insight[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          colabId,
+          authorId: String(d.authorId ?? ''),
+          authorName: String(d.authorName ?? 'Contributor'),
+          type: (d.type as InsightType) ?? 'Research',
+          title: String(d.title ?? 'Reference'),
+          summary: String(d.summary ?? ''),
+          url: typeof d.url === 'string' && d.url ? d.url : undefined,
+          sourceLabel: String(d.sourceLabel ?? 'Reference'),
+          timestamp: formatTimestamp(d.createdAt),
+        };
+      });
+      callbacks.onInsights(items);
+    },
+    (error) =>
+      handleFirestoreError(
+        error,
+        OperationType.LIST,
+        `colabs/${colabId}/insights`
+      )
+  );
+
+  const unsubDel = onSnapshot(
+    delQuery,
+    (snap) => {
+      const items: Deliverable[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          colabId,
+          colabOwnerId: String(d.colabOwnerId ?? colabOwnerId),
+          authorId: String(d.authorId ?? ''),
+          authorName: String(d.authorName ?? 'Contributor'),
+          authorRole: String(d.authorRole ?? 'Biomedical Engineer'),
+          fileName: String(d.fileName ?? 'deliverable'),
+          fileSize: String(d.fileSize ?? '12 KB'),
+          fileUrl:
+            typeof d.fileUrl === 'string' && d.fileUrl ? d.fileUrl : undefined,
+          summary: String(d.summary ?? ''),
+          timestamp: formatTimestamp(d.createdAt),
+          status:
+            (d.status as Deliverable['status']) ?? 'Pending Review',
+          rejectionReason:
+            typeof d.rejectionReason === 'string'
+              ? d.rejectionReason
+              : undefined,
+        };
+      });
+      callbacks.onDeliverables(items);
+    },
+    (error) =>
+      handleFirestoreError(
+        error,
+        OperationType.LIST,
+        `colabs/${colabId}/deliverables`
+      )
+  );
+
+  return () => {
+    unsubHyp();
+    unsubIns();
+    unsubDel();
+  };
+}
+
+export async function createColabWithEscrow(params: {
+  colabId: string;
+  profile: UserProfile;
+  title: string;
+  domain: ColabDomain;
+  description: string;
+  deliverableCriteria: string;
+  bounty: number;
+  deadlineDate: string;
+  tags: string[];
+  allowTeamCollaboration: boolean;
+  requireNda: boolean;
+  attachmentName?: string;
+  attachmentSize?: string;
+  razorpayPaymentId: string;
+  platformConfig: PlatformConfig;
+}): Promise<void> {
+  const {
+    colabId,
+    profile,
+    title,
+    domain,
+    description,
+    deliverableCriteria,
+    bounty,
+    deadlineDate,
+    tags,
+    allowTeamCollaboration,
+    requireNda,
+    attachmentName,
+    attachmentSize,
+    razorpayPaymentId,
+    platformConfig,
+  } = params;
+
+  const fees = calculateFees(
+    bounty,
+    platformConfig.platformFeePercent,
+    platformConfig.validatorFeePercent
+  );
+
+  try {
+    const batch = writeBatch(db);
+    const initials = profile.name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0] ?? '')
+      .join('')
+      .toUpperCase() || 'SM';
+
+    batch.set(doc(db, 'colabs', colabId), {
+      title: title.slice(0, 120),
+      domain,
+      description: description.slice(0, 4000),
+      deliverableCriteria: deliverableCriteria.slice(0, 2000),
+      bounty,
+      bountyStatus: 'escrowed',
+      status: 'Open',
+      deadlineDate,
+      tags: tags.slice(0, 10),
+      allowTeamCollaboration,
+      requireNda,
+      featured: false,
+      ownerId: profile.uid,
+      ownerName: profile.name.slice(0, 100),
+      ownerRole: profile.title.slice(0, 100),
+      ownerInstitution: profile.institution.slice(0, 140),
+      orgId: profile.orgId ?? '',
+      contributorsCount: 1,
+      contributorInitials: [initials],
+      attachmentName: attachmentName ?? '',
+      attachmentSize: attachmentSize ?? '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const paymentId = `pay_${Date.now()}`;
+    batch.set(doc(db, 'payments', paymentId), {
+      colabId,
+      colabTitle: title.slice(0, 120),
+      payerId: profile.uid,
+      payerName: profile.name.slice(0, 100),
+      payeeId: '',
+      payeeName: '',
+      grossAmount: fees.gross,
+      platformFee: fees.platformFee,
+      validatorFee: fees.validatorFee,
+      contributorPayout: fees.contributorPayout,
+      razorpayPaymentId,
+      status: 'escrowed',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `colabs/${colabId}`);
+  }
+}
+
+export async function addColabHypothesis(
+  colabId: string,
+  profile: UserProfile,
+  content: string
+): Promise<void> {
+  const hypId = `hyp_${Date.now()}`;
+  const path = `colabs/${colabId}/hypotheses/${hypId}`;
+  try {
+    await setDoc(doc(db, 'colabs', colabId, 'hypotheses', hypId), {
+      colabId,
+      authorId: profile.uid,
+      authorName: profile.name.slice(0, 100),
+      authorRole: profile.title.slice(0, 100),
+      content: content.slice(0, 2000),
+      upvotes: 1,
+      upvoterIds: [profile.uid],
+      replyCount: 0,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleHypothesisUpvote(
+  colabId: string,
+  hypothesis: Hypothesis,
+  uid: string
+): Promise<void> {
+  const path = `colabs/${colabId}/hypotheses/${hypothesis.id}`;
+  const already = hypothesis.upvoterIds.includes(uid);
+  const nextIds = already
+    ? hypothesis.upvoterIds.filter((id) => id !== uid)
+    : [...hypothesis.upvoterIds, uid].slice(0, 500);
+  const nextCount = Math.max(0, hypothesis.upvotes + (already ? -1 : 1));
+  try {
+    await updateDoc(doc(db, 'colabs', colabId, 'hypotheses', hypothesis.id), {
+      upvotes: nextCount,
+      upvoterIds: nextIds,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteColabHypothesis(
+  colabId: string,
+  hypothesisId: string
+): Promise<void> {
+  const path = `colabs/${colabId}/hypotheses/${hypothesisId}`;
+  try {
+    await deleteDoc(doc(db, 'colabs', colabId, 'hypotheses', hypothesisId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function addColabInsight(
+  colabId: string,
+  profile: UserProfile,
+  type: InsightType,
+  summary: string,
+  url?: string
+): Promise<void> {
+  const insId = `ins_${Date.now()}`;
+  const path = `colabs/${colabId}/insights/${insId}`;
+  let sourceLabel = `${type} Note`;
+  if (url) {
+    try {
+      sourceLabel = `${new URL(url).hostname.replace(/^www\./, '')} · ${type}`;
+    } catch {
+      sourceLabel = `Link · ${type}`;
+    }
+  }
+  try {
+    await setDoc(doc(db, 'colabs', colabId, 'insights', insId), {
+      colabId,
+      authorId: profile.uid,
+      authorName: profile.name.slice(0, 100),
+      type,
+      title: (summary.length > 68 ? `${summary.slice(0, 68)}...` : summary).slice(0, 160),
+      summary: summary.slice(0, 1500),
+      url: url?.slice(0, 500) ?? '',
+      sourceLabel: sourceLabel.slice(0, 120),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function submitColabDeliverable(params: {
+  colab: Colab;
+  profile: UserProfile;
+  fileName: string;
+  fileSize: string;
+  fileUrl: string;
+  summary: string;
+}): Promise<void> {
+  const { colab, profile, fileName, fileSize, fileUrl, summary } = params;
+  const delId = `del_${Date.now()}`;
+  const path = `colabs/${colab.id}/deliverables/${delId}`;
+
+  try {
+    await setDoc(doc(db, 'colabs', colab.id, 'deliverables', delId), {
+      colabId: colab.id,
+      colabOwnerId: colab.ownerId,
+      authorId: profile.uid,
+      authorName: profile.name.slice(0, 100),
+      authorRole: profile.title.slice(0, 100),
+      fileName: fileName.slice(0, 200),
+      fileSize: fileSize.slice(0, 40),
+      fileUrl: fileUrl.slice(0, 600),
+      summary: summary.slice(0, 2000),
+      status: 'Pending Review',
+      createdAt: serverTimestamp(),
+    });
+
+    // Notify Colab owner
+    if (colab.ownerId && colab.ownerId !== profile.uid) {
+      const notifId = `notif_${Date.now()}`;
+      await setDoc(doc(db, 'notifications', colab.ownerId, 'items', notifId), {
+        userId: colab.ownerId,
+        type: 'deliverable_submitted',
+        title: 'Deliverable submitted for review',
+        message: `${profile.name} uploaded "${fileName}" on "${colab.title}".`,
+        colabId: colab.id,
+        targetTab: 'deliverables',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function acceptDeliverableAndReleaseBounty(
+  colab: Colab,
+  deliverable: Deliverable
+): Promise<void> {
+  try {
+    await updateDoc(
+      doc(db, 'colabs', colab.id, 'deliverables', deliverable.id),
+      { status: 'Accepted' }
+    );
+    await updateDoc(doc(db, 'colabs', colab.id), {
+      status: 'Closed',
+      bountyStatus: 'released',
+      updatedAt: serverTimestamp(),
+    });
+
+    // Update escrowed payment if present
+    const paySnap = await getDocs(
+      query(
+        collection(db, 'payments'),
+        where('colabId', '==', colab.id),
+        where('payerId', '==', colab.ownerId)
+      )
+    );
+    for (const pDoc of paySnap.docs) {
+      if (pDoc.data().status === 'escrowed') {
+        await updateDoc(pDoc.ref, {
+          payeeId: deliverable.authorId,
+          payeeName: deliverable.authorName,
+          status: 'payout_pending',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    // Notify contributor if real uid
+    if (deliverable.authorId && !deliverable.authorId.startsWith('seed_')) {
+      const notifId = `notif_${Date.now()}`;
+      await setDoc(
+        doc(db, 'notifications', deliverable.authorId, 'items', notifId),
+        {
+          userId: deliverable.authorId,
+          type: 'bounty_released',
+          title: 'Bounty released',
+          message: `₹${colab.bounty.toLocaleString('en-IN')} bounty released for "${colab.title}".`,
+          colabId: colab.id,
+          targetTab: 'deliverables',
+          read: false,
+          createdAt: serverTimestamp(),
+        }
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `colabs/${colab.id}/deliverables/${deliverable.id}`
+    );
+  }
+}
+
+export async function rejectColabDeliverable(
+  colabId: string,
+  deliverableId: string,
+  reason: string
+): Promise<void> {
+  const path = `colabs/${colabId}/deliverables/${deliverableId}`;
+  try {
+    await updateDoc(doc(db, 'colabs', colabId, 'deliverables', deliverableId), {
+      status: 'Rejected',
+      rejectionReason: reason.slice(0, 500),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function listenToUserNotifications(
+  uid: string,
+  callback: (items: NotificationItem[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'notifications', uid, 'items'),
+    where('userId', '==', uid)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: NotificationItem[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          userId: String(d.userId ?? uid),
+          type:
+            (d.type as NotificationItem['type']) ?? 'hypothesis_added',
+          title: String(d.title ?? 'Notification'),
+          message: String(d.message ?? ''),
+          timestamp: formatTimestamp(d.createdAt),
+          read: Boolean(d.read ?? false),
+          colabId: String(d.colabId ?? ''),
+          targetTab:
+            (d.targetTab as NotificationItem['targetTab']) ?? 'problem',
+        };
+      });
+      callback(items);
+    },
+    (error) =>
+      handleFirestoreError(
+        error,
+        OperationType.LIST,
+        `notifications/${uid}/items`
+      )
+  );
+}
+
+export async function markNotificationRead(
+  uid: string,
+  notifId: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', uid, 'items', notifId), {
+      read: true,
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `notifications/${uid}/items/${notifId}`
+    );
+  }
+}
+
+export async function updateUserProfileInDb(
+  uid: string,
+  updates: Partial<UserProfile>,
+  allowAdminFields = false
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const publicPayload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (updates.name !== undefined) publicPayload.name = updates.name.slice(0, 100);
+    if (updates.title !== undefined) publicPayload.title = updates.title.slice(0, 120);
+    if (updates.location !== undefined)
+      publicPayload.location = updates.location.slice(0, 120);
+    if (updates.institution !== undefined)
+      publicPayload.institution = updates.institution.slice(0, 140);
+    if (updates.orgId !== undefined) publicPayload.orgId = updates.orgId;
+    if (updates.specializations !== undefined)
+      publicPayload.specializations = updates.specializations.slice(0, 15);
+    if (updates.yearsExperience !== undefined)
+      publicPayload.yearsExperience = updates.yearsExperience.slice(0, 32);
+    if (updates.bio !== undefined) publicPayload.bio = updates.bio.slice(0, 500);
+    if (updates.photoUrl !== undefined)
+      publicPayload.photoUrl = updates.photoUrl.slice(0, 500);
+    if (updates.onboardingCompleted !== undefined)
+      publicPayload.onboardingCompleted = updates.onboardingCompleted;
+
+    if (allowAdminFields) {
+      if (updates.role !== undefined) publicPayload.role = updates.role;
+      if (updates.status !== undefined) publicPayload.status = updates.status;
+    }
+
+    await updateDoc(doc(db, 'users', uid), publicPayload);
+
+    if (updates.payoutUpiOrAccount !== undefined) {
+      await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+        payoutUpiOrAccount: updates.payoutUpiOrAccount.slice(0, 160),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveOrganizationAndResources(params: {
+  orgId?: string;
+  name: string;
+  type: Organization['type'];
+  adminId: string;
+  adminEmail: string;
+  brandColor: string;
+  teamSize: number;
+  linkedResources: LinkedResource[];
+}): Promise<string> {
+  const id = params.orgId || `org_${Date.now()}`;
+  const path = `organizations/${id}`;
+  try {
+    const existing = await getDoc(doc(db, 'organizations', id));
+    if (existing.exists()) {
+      await updateDoc(doc(db, 'organizations', id), {
+        name: params.name.slice(0, 140),
+        type: params.type,
+        adminEmail: params.adminEmail.slice(0, 160),
+        brandColor: params.brandColor.slice(0, 20),
+        teamSize: params.teamSize,
+        linkedResources: params.linkedResources.slice(0, 20),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'organizations', id), {
+        name: params.name.slice(0, 140),
+        type: params.type,
+        adminId: params.adminId,
+        adminEmail: params.adminEmail.slice(0, 160),
+        brandColor: params.brandColor.slice(0, 20),
+        teamSize: params.teamSize,
+        status: 'active',
+        linkedResources: params.linkedResources.slice(0, 20),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function listenToOrganizations(
+  callback: (orgs: Organization[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'organizations'), where('status', '==', 'active'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: Organization[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          name: String(d.name ?? ''),
+          type: (d.type as Organization['type']) ?? 'Hospital',
+          adminId: String(d.adminId ?? ''),
+          adminEmail: String(d.adminEmail ?? ''),
+          brandColor: String(d.brandColor ?? '#06B6D4'),
+          teamSize: Number(d.teamSize ?? 1),
+          status: (d.status as 'active' | 'suspended') ?? 'active',
+          linkedResources: Array.isArray(d.linkedResources)
+            ? (d.linkedResources as LinkedResource[])
+            : [],
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'organizations')
+  );
+}
+
+export function listenToAllUsersForAdmin(
+  callback: (users: UserProfile[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'users'),
+    where('status', 'in', ['active', 'suspended'])
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: UserProfile[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          uid: String(d.uid ?? dSnap.id),
+          name: String(d.name ?? ''),
+          email: '',
+          title: String(d.title ?? ''),
+          location: String(d.location ?? ''),
+          institution: String(d.institution ?? ''),
+          role: (d.role as UserRole) ?? 'contributor',
+          status: (d.status as 'active' | 'suspended') ?? 'active',
+          orgId: typeof d.orgId === 'string' ? d.orgId : undefined,
+          reputation: String(d.reputation ?? 'Rising Star'),
+          reputationScore: Number(d.reputationScore ?? 100),
+          specializations: Array.isArray(d.specializations)
+            ? (d.specializations as string[])
+            : [],
+          yearsExperience: String(d.yearsExperience ?? ''),
+          bio: String(d.bio ?? ''),
+          onboardingCompleted: Boolean(d.onboardingCompleted ?? true),
+          availableBalance: 0,
+          pendingPayouts: 0,
+          totalWithdrawn: 0,
+          baseCreated: 0,
+          baseSolved: 0,
+          baseEarned: 0,
+        };
+      });
+      callback(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'users')
+  );
+}
+
+export function listenToPayments(
+  uid: string,
+  userRole: UserRole,
+  callback: (payments: PaymentRecord[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'payments');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('payerId', '==', uid));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: PaymentRecord[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          colabId: String(d.colabId ?? ''),
+          colabTitle: String(d.colabTitle ?? ''),
+          payerId: String(d.payerId ?? ''),
+          payerName: String(d.payerName ?? ''),
+          payeeId: typeof d.payeeId === 'string' ? d.payeeId : undefined,
+          payeeName: typeof d.payeeName === 'string' ? d.payeeName : undefined,
+          grossAmount: Number(d.grossAmount ?? 0),
+          platformFee: Number(d.platformFee ?? 0),
+          validatorFee: Number(d.validatorFee ?? 0),
+          contributorPayout: Number(d.contributorPayout ?? 0),
+          razorpayPaymentId:
+            typeof d.razorpayPaymentId === 'string'
+              ? d.razorpayPaymentId
+              : undefined,
+          status: (d.status as PaymentRecord['status']) ?? 'escrowed',
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'payments')
+  );
+}
+
+export function listenToPlatformConfig(
+  callback: (config: PlatformConfig) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'platform_config', 'settings'),
+    (snap) => {
+      if (!snap.exists()) {
+        callback(DEFAULT_PLATFORM_CONFIG);
+        return;
+      }
+      const d = snap.data();
+      callback({
+        maintenanceMode: Boolean(d.maintenanceMode ?? false),
+        platformFeePercent: Number(d.platformFeePercent ?? 12),
+        validatorFeePercent: Number(d.validatorFeePercent ?? 5),
+        minBounty: Number(d.minBounty ?? 500),
+        announcementBanner: String(d.announcementBanner ?? ''),
+        featuredDomains: Array.isArray(d.featuredDomains)
+          ? (d.featuredDomains as string[])
+          : DEFAULT_PLATFORM_CONFIG.featuredDomains,
+      });
+    },
+    () => {
+      callback(DEFAULT_PLATFORM_CONFIG);
+    }
+  );
+}
+
+export async function adminUpdatePlatformConfig(
+  config: PlatformConfig
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'platform_config', 'settings'), {
+      ...config,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      'platform_config/settings'
+    );
+  }
+}
+
+export async function adminUpdateColab(
+  colabId: string,
+  updates: Partial<{
+    status: ColabStatus;
+    featured: boolean;
+    disputeNotes: string;
+  }>
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'colabs', colabId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `colabs/${colabId}`);
+  }
+}
+
+export async function adminDeleteColab(colabId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'colabs', colabId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `colabs/${colabId}`);
+  }
+}
+
+export async function adminMarkPayoutCompleted(
+  paymentId: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'payments', paymentId), {
+      status: 'completed',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `payments/${paymentId}`);
+  }
+}

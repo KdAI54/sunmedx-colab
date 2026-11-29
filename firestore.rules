@@ -1,0 +1,582 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Boot-time connectivity probe
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ==================== GLOBAL HELPERS ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isSuperAdminToken() {
+      return isVerifiedUser() && request.auth.token.email == 'gml87518@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return isSuperAdminToken() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+      );
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isOrgAdmin() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getUserRole() == 'orgadmin' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isValidRole(role) {
+      return role in ['superadmin', 'orgadmin', 'owner', 'contributor', 'validator'];
+    }
+
+    function isValidSelfAssignedRole(role) {
+      return role in ['orgadmin', 'owner', 'contributor', 'validator'];
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidColabDomain(domain) {
+      return domain in [
+        'Biomedical Maintenance',
+        'Device Calibration',
+        'Clinical Workflow',
+        'Hospital Ops',
+        'Medical Devices',
+        'AI in Health',
+        'Sterilization',
+        'Radiology',
+        'Lab Equipment'
+      ];
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'name', 'role', 'status']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'title', 'location', 'institution', 'role', 'status',
+          'orgId', 'reputation', 'reputationScore', 'specializations',
+          'yearsExperience', 'bio', 'photoUrl', 'onboardingCompleted',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidString(data.name, 2, 100) &&
+        isValidRole(data.role) &&
+        data.status in ['active', 'suspended'] &&
+        (!('title' in data) || isValidString(data.title, 0, 120)) &&
+        (!('location' in data) || isValidString(data.location, 0, 120)) &&
+        (!('institution' in data) || isValidString(data.institution, 0, 140)) &&
+        (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128)) &&
+        (!('reputation' in data) || isValidString(data.reputation, 0, 60)) &&
+        (!('reputationScore' in data) || (data.reputationScore is number && data.reputationScore >= 0 && data.reputationScore <= 100000)) &&
+        (!('specializations' in data) || (data.specializations is list && data.specializations.size() <= 15 && (data.specializations.size() == 0 || data.specializations[0] is string))) &&
+        (!('yearsExperience' in data) || isValidString(data.yearsExperience, 0, 32)) &&
+        (!('bio' in data) || isValidString(data.bio, 0, 500)) &&
+        (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500)) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool);
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'payoutUpiOrAccount', 'availableBalance',
+          'pendingPayouts', 'totalWithdrawn', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 3, 160) &&
+        (!('payoutUpiOrAccount' in data) || isValidString(data.payoutUpiOrAccount, 0, 160)) &&
+        (!('availableBalance' in data) || (data.availableBalance is number && data.availableBalance >= 0)) &&
+        (!('pendingPayouts' in data) || (data.pendingPayouts is number && data.pendingPayouts >= 0)) &&
+        (!('totalWithdrawn' in data) || (data.totalWithdrawn is number && data.totalWithdrawn >= 0));
+    }
+
+    function isValidColab(data) {
+      return data.keys().hasAll([
+        'title', 'domain', 'description', 'deliverableCriteria',
+        'bounty', 'bountyStatus', 'status', 'deadlineDate', 'ownerId', 'ownerName'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'domain', 'description', 'deliverableCriteria',
+        'bounty', 'bountyStatus', 'status', 'deadlineDate', 'tags',
+        'allowTeamCollaboration', 'requireNda', 'featured', 'ownerId',
+        'ownerName', 'ownerRole', 'ownerInstitution', 'orgId',
+        'contributorsCount', 'contributorInitials', 'attachmentName',
+        'attachmentSize', 'attachmentUrl', 'disputeNotes', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidString(data.title, 5, 120) &&
+      isValidColabDomain(data.domain) &&
+      isValidString(data.description, 20, 4000) &&
+      isValidString(data.deliverableCriteria, 10, 2000) &&
+      data.bounty is number && data.bounty >= 500 && data.bounty <= 1000000 &&
+      data.bountyStatus in ['unfunded', 'escrowed', 'released', 'disputed'] &&
+      data.status in ['Open', 'In Progress', 'Closed', 'Suspended'] &&
+      isValidString(data.deadlineDate, 4, 32) &&
+      isValidId(data.ownerId) &&
+      isValidString(data.ownerName, 2, 100) &&
+      (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string))) &&
+      (!('allowTeamCollaboration' in data) || data.allowTeamCollaboration is bool) &&
+      (!('requireNda' in data) || data.requireNda is bool) &&
+      (!('featured' in data) || data.featured is bool) &&
+      (!('ownerRole' in data) || isValidString(data.ownerRole, 0, 100)) &&
+      (!('ownerInstitution' in data) || isValidString(data.ownerInstitution, 0, 140)) &&
+      (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128)) &&
+      (!('contributorsCount' in data) || (data.contributorsCount is number && data.contributorsCount >= 0 && data.contributorsCount <= 10000)) &&
+      (!('contributorInitials' in data) || (data.contributorInitials is list && data.contributorInitials.size() <= 10 && (data.contributorInitials.size() == 0 || data.contributorInitials[0] is string))) &&
+      (!('attachmentName' in data) || isValidString(data.attachmentName, 0, 200)) &&
+      (!('attachmentSize' in data) || isValidString(data.attachmentSize, 0, 40)) &&
+      (!('attachmentUrl' in data) || isValidString(data.attachmentUrl, 0, 500)) &&
+      (!('disputeNotes' in data) || isValidString(data.disputeNotes, 0, 1000));
+    }
+
+    function isValidHypothesis(data, colabId) {
+      return data.keys().hasAll(['colabId', 'authorId', 'authorName', 'content', 'upvotes']) &&
+        data.keys().hasOnly([
+          'colabId', 'authorId', 'authorName', 'authorRole', 'content',
+          'upvotes', 'upvoterIds', 'replyCount', 'createdAt'
+        ]) &&
+        data.colabId == colabId &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 2, 100) &&
+        (!('authorRole' in data) || isValidString(data.authorRole, 0, 100)) &&
+        isValidString(data.content, 5, 2000) &&
+        data.upvotes is number && data.upvotes >= 0 && data.upvotes <= 100000 &&
+        (!('upvoterIds' in data) || (data.upvoterIds is list && data.upvoterIds.size() <= 500 && (data.upvoterIds.size() == 0 || data.upvoterIds[0] is string))) &&
+        (!('replyCount' in data) || (data.replyCount is number && data.replyCount >= 0));
+    }
+
+    function isValidInsight(data, colabId) {
+      return data.keys().hasAll(['colabId', 'authorId', 'authorName', 'type', 'summary']) &&
+        data.keys().hasOnly([
+          'colabId', 'authorId', 'authorName', 'type', 'title',
+          'summary', 'url', 'sourceLabel', 'createdAt'
+        ]) &&
+        data.colabId == colabId &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 2, 100) &&
+        data.type in ['Data', 'Protocol', 'Research', 'Tool'] &&
+        (!('title' in data) || isValidString(data.title, 0, 160)) &&
+        isValidString(data.summary, 5, 1500) &&
+        (!('url' in data) || isValidString(data.url, 0, 500)) &&
+        (!('sourceLabel' in data) || isValidString(data.sourceLabel, 0, 120));
+    }
+
+    function isValidDeliverable(data, colabId) {
+      return data.keys().hasAll(['colabId', 'colabOwnerId', 'authorId', 'authorName', 'fileName', 'summary', 'status']) &&
+        data.keys().hasOnly([
+          'colabId', 'colabOwnerId', 'authorId', 'authorName', 'authorRole', 'fileName',
+          'fileSize', 'fileUrl', 'summary', 'status', 'rejectionReason', 'createdAt'
+        ]) &&
+        data.colabId == colabId &&
+        isValidId(data.colabOwnerId) &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 2, 100) &&
+        (!('authorRole' in data) || isValidString(data.authorRole, 0, 100)) &&
+        isValidString(data.fileName, 1, 200) &&
+        (!('fileSize' in data) || isValidString(data.fileSize, 0, 40)) &&
+        (!('fileUrl' in data) || isValidString(data.fileUrl, 0, 600)) &&
+        isValidString(data.summary, 5, 2000) &&
+        data.status in ['Pending Review', 'Accepted', 'Rejected'] &&
+        (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 500));
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['name', 'type', 'adminId', 'status']) &&
+        data.keys().hasOnly([
+          'name', 'type', 'adminId', 'adminEmail', 'brandColor',
+          'teamSize', 'status', 'linkedResources', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 2, 140) &&
+        data.type in ['Hospital', 'Clinic', 'Diagnostic Centre', 'Biomedical Company', 'Research Institution', 'Other'] &&
+        isValidId(data.adminId) &&
+        (!('adminEmail' in data) || isValidString(data.adminEmail, 0, 160)) &&
+        (!('brandColor' in data) || isValidString(data.brandColor, 0, 20)) &&
+        (!('teamSize' in data) || (data.teamSize is number && data.teamSize >= 1 && data.teamSize <= 100000)) &&
+        data.status in ['active', 'suspended'] &&
+        (!('linkedResources' in data) || (data.linkedResources is list && data.linkedResources.size() <= 20));
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['colabId', 'payerId', 'grossAmount', 'platformFee', 'status']) &&
+        data.keys().hasOnly([
+          'colabId', 'colabTitle', 'payerId', 'payerName', 'payeeId', 'payeeName',
+          'grossAmount', 'platformFee', 'validatorFee', 'contributorPayout',
+          'razorpayPaymentId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.colabId) &&
+        (!('colabTitle' in data) || isValidString(data.colabTitle, 0, 120)) &&
+        isValidId(data.payerId) &&
+        (!('payerName' in data) || isValidString(data.payerName, 0, 100)) &&
+        (!('payeeId' in data) || isValidString(data.payeeId, 0, 128)) &&
+        (!('payeeName' in data) || isValidString(data.payeeName, 0, 100)) &&
+        data.grossAmount is number && data.grossAmount >= 500 &&
+        data.platformFee is number && data.platformFee >= 0 &&
+        (!('validatorFee' in data) || (data.validatorFee is number && data.validatorFee >= 0)) &&
+        (!('contributorPayout' in data) || (data.contributorPayout is number && data.contributorPayout >= 0)) &&
+        (!('razorpayPaymentId' in data) || isValidString(data.razorpayPaymentId, 0, 120)) &&
+        data.status in ['escrowed', 'payout_pending', 'completed', 'disputed'];
+    }
+
+    function isValidNotification(data, userId) {
+      return data.keys().hasAll(['userId', 'type', 'title', 'message', 'read']) &&
+        data.keys().hasOnly([
+          'userId', 'type', 'title', 'message', 'colabId', 'targetTab', 'read', 'createdAt'
+        ]) &&
+        data.userId == userId &&
+        data.type in [
+          'hypothesis_added', 'bounty_released', 'contributor_joined',
+          'deliverable_submitted', 'colab_accepted', 'colab_rejected', 'payment_received'
+        ] &&
+        isValidString(data.title, 1, 140) &&
+        isValidString(data.message, 1, 500) &&
+        (!('colabId' in data) || isValidString(data.colabId, 0, 128)) &&
+        (!('targetTab' in data) || data.targetTab in ['problem', 'hypotheses', 'insights', 'deliverables']) &&
+        data.read is bool;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll(['maintenanceMode', 'platformFeePercent', 'validatorFeePercent', 'minBounty']) &&
+        data.keys().hasOnly([
+          'maintenanceMode', 'platformFeePercent', 'validatorFeePercent',
+          'minBounty', 'announcementBanner', 'featuredDomains', 'updatedAt'
+        ]) &&
+        data.maintenanceMode is bool &&
+        data.platformFeePercent is number && data.platformFeePercent >= 0 && data.platformFeePercent <= 50 &&
+        data.validatorFeePercent is number && data.validatorFeePercent >= 0 && data.validatorFeePercent <= 50 &&
+        data.minBounty is number && data.minBounty >= 100 && data.minBounty <= 100000 &&
+        (!('announcementBanner' in data) || isValidString(data.announcementBanner, 0, 300)) &&
+        (!('featuredDomains' in data) || (data.featuredDomains is list && data.featuredDomains.size() <= 15 && (data.featuredDomains.size() == 0 || data.featuredDomains[0] is string)));
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Users (Public Profile vs Private PII Split Collection)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && existing().status in ['active', 'suspended'];
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserPublic(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        (
+          (isOwner(userId) && (isValidSelfAssignedRole(incoming().role) || (isSuperAdminToken() && incoming().role == 'superadmin'))) ||
+          isSuperAdmin()
+        );
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserPublic(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().reputation == existing().reputation &&
+            incoming().reputationScore == existing().reputationScore &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'title', 'location', 'institution', 'orgId',
+              'specializations', 'yearsExperience', 'bio', 'photoUrl',
+              'onboardingCompleted', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isSuperAdmin();
+
+      // PII-isolated private subcollection (email, UPI/bank, wallet balances)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isSuperAdmin());
+        allow list: if isOwner(userId) || isSuperAdminToken();
+        allow create: if isValidId(userId) && isValidId(docId) && isVerifiedUser() &&
+          isValidUserPrivate(incoming()) &&
+          incoming().uid == userId &&
+          (
+            isSuperAdmin() ||
+            (
+              isOwner(userId) &&
+              (!('availableBalance' in incoming()) || incoming().availableBalance == 0) &&
+              (!('pendingPayouts' in incoming()) || incoming().pendingPayouts == 0) &&
+              (!('totalWithdrawn' in incoming()) || incoming().totalWithdrawn == 0)
+            )
+          );
+        allow update: if isValidId(userId) && isValidId(docId) && isVerifiedUser() &&
+          isValidUserPrivate(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          (
+            isSuperAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'payoutUpiOrAccount', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(docId) && isSuperAdmin();
+      }
+    }
+
+    // Colabs & Subcollections
+    match /colabs/{colabId} {
+      allow get: if isValidId(colabId) && isSignedIn();
+      allow list: if isSignedIn() && (
+        existing().status in ['Open', 'In Progress', 'Closed'] ||
+        existing().ownerId == request.auth.uid ||
+        isSuperAdminToken()
+      );
+      allow create: if isValidId(colabId) && isVerifiedUser() &&
+        isValidColab(incoming()) &&
+        (incoming().ownerId == request.auth.uid || isSuperAdmin()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getUserRole() in ['contributor', 'owner', 'orgadmin', 'superadmin'];
+      allow update: if isValidId(colabId) && isVerifiedUser() &&
+        isValidColab(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            existing().status != 'Closed' && existing().status != 'Suspended' && (
+              (isOwner(existing().ownerId) &&
+                incoming().status in ['Open', 'In Progress', 'Closed'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'deliverableCriteria', 'deadlineDate', 'tags',
+                  'status', 'bountyStatus', 'contributorsCount', 'contributorInitials', 'updatedAt'
+                ])) ||
+              (isOrgAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'featured', 'disputeNotes', 'updatedAt'
+              ])) ||
+              (incoming().status in ['Open', 'In Progress'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'contributorsCount', 'contributorInitials', 'status', 'updatedAt'
+                ]))
+            )
+          )
+        );
+      allow delete: if isValidId(colabId) && isSuperAdmin();
+
+      // Hypotheses subcollection (Master Gate checks parent colab; owner cannot self-solve)
+      match /hypotheses/{hypothesisId} {
+        allow get: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn();
+        allow list: if isSignedIn() && existing().colabId == colabId;
+        allow create: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+          isValidHypothesis(incoming(), colabId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/colabs/$(colabId)) &&
+          (
+            isSuperAdmin() ||
+            (
+              incoming().authorId == request.auth.uid &&
+              get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid
+            )
+          );
+        allow update: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+          isValidHypothesis(incoming(), colabId) &&
+          incoming().authorId == existing().authorId &&
+          incoming().colabId == existing().colabId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isSuperAdmin() ||
+            (isOwner(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['content'])) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['upvotes', 'upvoterIds', 'replyCount']) &&
+              incoming().upvotes >= existing().upvotes - 1 &&
+              incoming().upvotes <= existing().upvotes + 1
+            )
+          );
+        allow delete: if isValidId(colabId) && isValidId(hypothesisId) && isVerifiedUser() &&
+          (isOwner(existing().authorId) || isSuperAdmin());
+      }
+
+      // Insights subcollection
+      match /insights/{insightId} {
+        allow get: if isValidId(colabId) && isValidId(insightId) && isSignedIn();
+        allow list: if isSignedIn() && existing().colabId == colabId;
+        allow create: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+          isValidInsight(incoming(), colabId) &&
+          (incoming().authorId == request.auth.uid || isSuperAdmin()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/colabs/$(colabId));
+        allow update: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+          isValidInsight(incoming(), colabId) &&
+          incoming().authorId == existing().authorId &&
+          incoming().colabId == existing().colabId &&
+          incoming().createdAt == existing().createdAt &&
+          (isOwner(existing().authorId) || isSuperAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'url', 'type', 'sourceLabel']);
+        allow delete: if isValidId(colabId) && isValidId(insightId) && isVerifiedUser() &&
+          (isOwner(existing().authorId) || isSuperAdmin());
+      }
+
+      // Deliverables subcollection (owner cannot self-solve; strictly readable by author, colab owner, or superadmin)
+      match /deliverables/{deliverableId} {
+        allow get: if isValidId(colabId) && isValidId(deliverableId) && isSignedIn() && (
+          isOwner(existing().authorId) ||
+          isOwner(existing().colabOwnerId) ||
+          get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId == request.auth.uid ||
+          isSuperAdmin()
+        );
+        allow list: if isSignedIn() && (
+          existing().authorId == request.auth.uid ||
+          existing().colabOwnerId == request.auth.uid ||
+          isSuperAdminToken()
+        );
+        allow create: if isValidId(colabId) && isValidId(deliverableId) && isVerifiedUser() &&
+          isValidDeliverable(incoming(), colabId) &&
+          incoming().status == 'Pending Review' &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/colabs/$(colabId)) &&
+          get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId == incoming().colabOwnerId &&
+          (
+            isSuperAdmin() ||
+            (
+              incoming().authorId == request.auth.uid &&
+              get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid
+            )
+          );
+        allow update: if isValidId(colabId) && isValidId(deliverableId) && isVerifiedUser() &&
+          isValidDeliverable(incoming(), colabId) &&
+          incoming().authorId == existing().authorId &&
+          incoming().colabId == existing().colabId &&
+          incoming().colabOwnerId == existing().colabOwnerId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isSuperAdmin() ||
+            (
+              get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason'])
+            )
+          );
+        allow delete: if isValidId(colabId) && isValidId(deliverableId) && isSuperAdmin();
+      }
+    }
+
+    // Organizations & Linked SunMedX Ecosystem Resources
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && isSignedIn();
+      allow list: if isSignedIn() && (
+        existing().adminId == request.auth.uid ||
+        existing().status == 'active' ||
+        isSuperAdminToken()
+      );
+      allow create: if isValidId(orgId) && isVerifiedUser() &&
+        isValidOrganization(incoming()) &&
+        incoming().adminId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(orgId) && isVerifiedUser() &&
+        isValidOrganization(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(existing().adminId) &&
+            incoming().adminId == existing().adminId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'type', 'adminEmail', 'brandColor', 'teamSize', 'linkedResources', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(orgId) && isSuperAdmin();
+    }
+
+    // Payments & Escrow Ledger
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (
+        existing().payerId == request.auth.uid ||
+        existing().payeeId == request.auth.uid ||
+        isSuperAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().payerId == request.auth.uid ||
+        existing().payeeId == request.auth.uid ||
+        isSuperAdminToken()
+      );
+      allow create: if isValidId(paymentId) && isVerifiedUser() &&
+        isValidPayment(incoming()) &&
+        incoming().payerId == request.auth.uid &&
+        incoming().status == 'escrowed' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(paymentId) && isVerifiedUser() &&
+        isValidPayment(incoming()) &&
+        incoming().payerId == existing().payerId &&
+        incoming().colabId == existing().colabId &&
+        incoming().grossAmount == existing().grossAmount &&
+        incoming().platformFee == existing().platformFee &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(existing().payerId) &&
+            existing().status == 'escrowed' &&
+            incoming().status == 'payout_pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['payeeId', 'payeeName', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(paymentId) && isSuperAdmin();
+    }
+
+    // User-scoped Notifications
+    match /notifications/{userId}/items/{itemId} {
+      allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      allow list: if isOwner(userId) && existing().userId == userId;
+      allow create: if isValidId(userId) && isValidId(itemId) && isVerifiedUser() &&
+        isValidNotification(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isValidId(itemId) && isOwner(userId) &&
+        isValidNotification(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isSuperAdmin());
+    }
+
+    // Platform Config
+    match /platform_config/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isSignedIn() && existing().minBounty >= 100;
+      allow create, update: if isValidId(docId) && isSuperAdmin() &&
+        isValidPlatformConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isSuperAdmin();
+    }
+  }
+}

@@ -1,0 +1,885 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import type {
+  Colab,
+  ColabDraft,
+  ColabStatus,
+  Deliverable,
+  Hypothesis,
+  Insight,
+  InsightType,
+  LinkedResource,
+  NotificationItem,
+  Organization,
+  PaymentRecord,
+  PlatformConfig,
+  ScreenRoute,
+  UserProfile,
+  UserRole,
+  WorkspaceTab,
+} from './types/colab';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  DEFAULT_PROFILE,
+  formatINR,
+  getInitials,
+  INITIAL_COLABS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_ORGANIZATIONS,
+} from './data/seedData';
+import { auth, db, googleProvider } from './lib/firebase';
+import {
+  acceptDeliverableAndReleaseBounty,
+  addColabHypothesis,
+  addColabInsight,
+  adminDeleteColab,
+  adminMarkPayoutCompleted,
+  adminUpdateColab,
+  adminUpdatePlatformConfig,
+  createColabWithEscrow,
+  deleteColabHypothesis,
+  ensureUserProfile,
+  listenToAllUsersForAdmin,
+  listenToColabs,
+  listenToColabWorkspace,
+  listenToOrganizations,
+  listenToPayments,
+  listenToPlatformConfig,
+  listenToUserNotifications,
+  markNotificationRead,
+  rejectColabDeliverable,
+  saveOrganizationAndResources,
+  seedInitialFirestoreData,
+  submitColabDeliverable,
+  toggleHypothesisUpvote,
+  updateUserProfileInDb,
+} from './lib/db';
+import { handleFirestoreError, OperationType } from './lib/firestoreErrors';
+import { AppShell } from './components/AppShell';
+import { HomeFeed } from './components/HomeFeed';
+import { CreateColab, type NewColabPayload } from './components/CreateColab';
+import { ColabWorkspace } from './components/ColabWorkspace';
+import { AlertsScreen } from './components/AlertsScreen';
+import { ProfileScreen } from './components/ProfileScreen';
+import { AdminDashboard } from './components/AdminDashboard';
+import { SetupWizard } from './components/SetupWizard';
+
+const STORAGE_KEYS = {
+  darkMode: 'sunmedx_dark_mode',
+  draft: 'sunmedx_colab_draft_v1',
+  joined: 'sunmedx_joined_colabs_v1',
+};
+
+const GUEST_PREVIEW_PROFILE: UserProfile = {
+  ...DEFAULT_PROFILE,
+  uid: 'guest-preview',
+  name: 'Guest Specialist',
+  email: '',
+  role: 'contributor',
+  availableBalance: 0,
+  pendingPayouts: 0,
+  totalWithdrawn: 0,
+  baseCreated: 0,
+  baseSolved: 0,
+  baseEarned: 0,
+};
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEYS.darkMode) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [profile, setProfile] = useState<UserProfile>(GUEST_PREVIEW_PROFILE);
+
+  const [colabs, setColabs] = useState<Colab[]>(INITIAL_COLABS);
+  const [workspaceHypotheses, setWorkspaceHypotheses] = useState<Hypothesis[]>([]);
+  const [workspaceInsights, setWorkspaceInsights] = useState<Insight[]>([]);
+  const [workspaceDeliverables, setWorkspaceDeliverables] = useState<Deliverable[]>([]);
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    INITIAL_NOTIFICATIONS
+  );
+  const [organizations, setOrganizations] = useState<Organization[]>(
+    INITIAL_ORGANIZATIONS
+  );
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(
+    DEFAULT_PLATFORM_CONFIG
+  );
+
+  const [draft, setDraft] = useState<ColabDraft | null>(() =>
+    readStorage<ColabDraft | null>(STORAGE_KEYS.draft, null)
+  );
+  const [joinedColabIds, setJoinedColabIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.joined, [])
+  );
+
+  const [screen, setScreen] = useState<ScreenRoute>('home');
+  const [selectedColabId, setSelectedColabId] = useState<string>(
+    INITIAL_COLABS[0].id
+  );
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('problem');
+  const [isFeedLoading, setIsFeedLoading] = useState<boolean>(true);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3400);
+  }, []);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.darkMode, String(isDark));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [isDark]);
+
+  // Persist draft and joined IDs
+  useEffect(() => {
+    try {
+      if (draft) {
+        window.localStorage.setItem(STORAGE_KEYS.draft, JSON.stringify(draft));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.draft);
+      }
+    } catch {
+      // ignore
+    }
+  }, [draft]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.joined,
+        JSON.stringify(joinedColabIds)
+      );
+    } catch {
+      // ignore
+    }
+  }, [joinedColabIds]);
+
+  // Network online/offline detection
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setIsAuthenticated(false);
+        setProfile(GUEST_PREVIEW_PROFILE);
+        setColabs(INITIAL_COLABS);
+        setNotifications(INITIAL_NOTIFICATIONS);
+        setOrganizations(INITIAL_ORGANIZATIONS);
+        setPayments([]);
+        setAdminUsers([]);
+        setPlatformConfig(DEFAULT_PLATFORM_CONFIG);
+        setIsFeedLoading(false);
+        return;
+      }
+
+      try {
+        const { profile: resolvedProfile, isNewUser } =
+          await ensureUserProfile(fbUser);
+        setProfile(resolvedProfile);
+        setIsAuthenticated(true);
+
+        if (resolvedProfile.status === 'suspended') {
+          showToast(
+            'Your account is currently suspended. Contact a SunMedX administrator.'
+          );
+        } else if (isNewUser) {
+          setScreen('wizard');
+        }
+
+        if (resolvedProfile.role === 'superadmin') {
+          await seedInitialFirestoreData(fbUser, resolvedProfile.role);
+        }
+      } catch (err) {
+        console.error('Auth initialization error:', err);
+        showToast('Signed in, but failed to load full profile.');
+      } finally {
+        setIsFeedLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [showToast]);
+
+  // Real-time Firestore listeners when authenticated
+  useEffect(() => {
+    if (!isAuthenticated || !profile.uid || profile.uid === 'guest-preview') {
+      return;
+    }
+
+    setIsFeedLoading(true);
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      listenToColabs(profile.uid, profile.role, (nextColabs) => {
+        setColabs(nextColabs);
+        setIsFeedLoading(false);
+      })
+    );
+    unsubs.push(
+      listenToUserNotifications(profile.uid, (items) => {
+        setNotifications(items);
+      })
+    );
+    unsubs.push(
+      listenToOrganizations((orgs) => {
+        setOrganizations(orgs);
+      })
+    );
+    unsubs.push(
+      listenToPayments(profile.uid, profile.role, (pays) => {
+        setPayments(pays);
+      })
+    );
+    unsubs.push(
+      listenToPlatformConfig((cfg) => {
+        setPlatformConfig(cfg);
+      })
+    );
+
+    if (profile.role === 'superadmin' || profile.role === 'orgadmin') {
+      unsubs.push(
+        listenToAllUsersForAdmin((list) => {
+          setAdminUsers(list);
+        })
+      );
+    } else {
+      setAdminUsers([]);
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [isAuthenticated, profile.uid, profile.role]);
+
+  // Real-time Workspace subcollection listeners for active Colab
+  const baseSelectedColab = useMemo(
+    () => colabs.find((c) => c.id === selectedColabId) ?? colabs[0] ?? null,
+    [colabs, selectedColabId]
+  );
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      screen !== 'workspace' ||
+      !baseSelectedColab?.id ||
+      !profile.uid ||
+      profile.uid === 'guest-preview'
+    ) {
+      setWorkspaceHypotheses([]);
+      setWorkspaceInsights([]);
+      setWorkspaceDeliverables([]);
+      return;
+    }
+
+    const unsub = listenToColabWorkspace(
+      baseSelectedColab.id,
+      profile.uid,
+      baseSelectedColab.ownerId,
+      profile.role,
+      {
+        onHypotheses: setWorkspaceHypotheses,
+        onInsights: setWorkspaceInsights,
+        onDeliverables: setWorkspaceDeliverables,
+      }
+    );
+
+    return () => unsub();
+  }, [
+    isAuthenticated,
+    screen,
+    baseSelectedColab?.id,
+    baseSelectedColab?.ownerId,
+    profile.uid,
+    profile.role,
+  ]);
+
+  // Hydrate colabs with joined status and active workspace subcollections
+  const enrichedColabs = useMemo(() => {
+    return colabs.map((c) => {
+      const joinedByMe = c.isOwner || joinedColabIds.includes(c.id);
+      if (isAuthenticated && c.id === baseSelectedColab?.id && screen === 'workspace') {
+        return {
+          ...c,
+          joinedByMe,
+          hypotheses: workspaceHypotheses,
+          insights: workspaceInsights,
+          deliverables: workspaceDeliverables,
+        };
+      }
+      return {
+        ...c,
+        joinedByMe,
+      };
+    });
+  }, [
+    colabs,
+    joinedColabIds,
+    isAuthenticated,
+    baseSelectedColab?.id,
+    screen,
+    workspaceHypotheses,
+    workspaceInsights,
+    workspaceDeliverables,
+  ]);
+
+  const activeColab =
+    enrichedColabs.find((c) => c.id === selectedColabId) ??
+    enrichedColabs[0] ??
+    null;
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Welcome to SunMedX Colab');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Sign-in cancelled';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast('Google sign-in could not complete. Please try again.');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setScreen('home');
+      showToast('Signed out');
+    } catch {
+      showToast('Unable to sign out right now.');
+    }
+  };
+
+  const requireAuth = (): boolean => {
+    if (!isAuthenticated) {
+      showToast('Please sign in with Google to perform this action.');
+      void handleSignIn();
+      return false;
+    }
+    if (profile.status === 'suspended') {
+      showToast('Suspended accounts have read-only access.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleNavigate = (next: ScreenRoute) => {
+    if (next === 'admin' && profile.role !== 'superadmin' && profile.role !== 'orgadmin') {
+      showToast('Administrator access required.');
+      return;
+    }
+    if ((next === 'create' || next === 'wizard') && !isAuthenticated) {
+      showToast('Sign in with Google to create or configure your workspace.');
+      void handleSignIn();
+      return;
+    }
+    setScreen(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenColab = (colabId: string, tab: WorkspaceTab = 'problem') => {
+    setSelectedColabId(colabId);
+    setWorkspaceTab(tab);
+    setScreen('workspace');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePublishColab = async (payload: NewColabPayload) => {
+    if (!requireAuth()) return;
+    const colabId = `colab_${Date.now()}`;
+    await createColabWithEscrow({
+      colabId,
+      profile,
+      title: payload.title,
+      domain: payload.domain,
+      description: payload.description,
+      deliverableCriteria: payload.deliverableCriteria,
+      bounty: payload.bounty,
+      deadlineDate: payload.deadlineDate,
+      tags: payload.tags,
+      allowTeamCollaboration: payload.allowTeamCollaboration,
+      requireNda: payload.requireNda,
+      attachmentName: payload.attachmentName,
+      attachmentSize: payload.attachmentSize,
+      razorpayPaymentId: payload.razorpayPaymentId,
+      platformConfig,
+    });
+    setDraft(null);
+    setSelectedColabId(colabId);
+    setWorkspaceTab('problem');
+    setScreen('home');
+    showToast(`Published "${payload.title}" (${formatINR(payload.bounty)})`);
+  };
+
+  const handleShareColab = async (colab: Colab) => {
+    const shareUrl = `${window.location.origin}/?colab=${encodeURIComponent(colab.id)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Colab link copied to clipboard');
+    } catch {
+      showToast(`Share ID: ${colab.id}`);
+    }
+  };
+
+  const handleToggleJoin = async (colabId: string) => {
+    if (!requireAuth()) return;
+    const target = colabs.find((c) => c.id === colabId);
+    if (!target || target.status === 'Closed' || target.status === 'Suspended') {
+      return;
+    }
+
+    const joining = !joinedColabIds.includes(colabId);
+    const nextJoined = joining
+      ? Array.from(new Set([...joinedColabIds, colabId]))
+      : joinedColabIds.filter((id) => id !== colabId);
+    setJoinedColabIds(nextJoined);
+
+    const userInit = getInitials(profile.name);
+    const nextInitials = joining
+      ? Array.from(new Set([userInit, ...target.contributorInitials])).slice(0, 6)
+      : target.contributorInitials;
+    const nextCount = Math.max(1, target.contributorsCount + (joining ? 1 : -1));
+
+    try {
+      await updateDoc(doc(db, 'colabs', colabId), {
+        contributorsCount: nextCount,
+        contributorInitials: nextInitials,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(joining ? 'Joined Colab team' : 'Left Colab team');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `colabs/${colabId}`);
+    }
+  };
+
+  const handleAddHypothesis = async (colabId: string, content: string) => {
+    if (!requireAuth()) return;
+    await addColabHypothesis(colabId, profile, content);
+    showToast('Hypothesis posted to workspace');
+  };
+
+  const handleToggleUpvote = async (colabId: string, hypothesisId: string) => {
+    if (!requireAuth()) return;
+    const target = workspaceHypotheses.find((h) => h.id === hypothesisId);
+    if (!target) return;
+    await toggleHypothesisUpvote(colabId, target, profile.uid);
+  };
+
+  const handleDeleteHypothesis = async (
+    colabId: string,
+    hypothesisId: string
+  ) => {
+    if (!requireAuth()) return;
+    await deleteColabHypothesis(colabId, hypothesisId);
+    showToast('Hypothesis removed');
+  };
+
+  const handleAddInsight = async (
+    colabId: string,
+    type: InsightType,
+    summary: string,
+    url?: string
+  ) => {
+    if (!requireAuth()) return;
+    await addColabInsight(colabId, profile, type, summary, url);
+    showToast('Insight added');
+  };
+
+  const handleSubmitDeliverable = async (
+    colabId: string,
+    fileName: string,
+    fileSize: string,
+    fileUrl: string,
+    summary: string
+  ) => {
+    if (!requireAuth()) return;
+    const colab = enrichedColabs.find((c) => c.id === colabId);
+    if (!colab) return;
+    await submitColabDeliverable({
+      colab,
+      profile,
+      fileName,
+      fileSize,
+      fileUrl,
+      summary,
+    });
+    showToast('Deliverable submitted for review');
+  };
+
+  const handleReleaseBounty = async (colabId: string, deliverableId: string) => {
+    if (!requireAuth()) return;
+    const colab = enrichedColabs.find((c) => c.id === colabId);
+    const deliverable = workspaceDeliverables.find((d) => d.id === deliverableId);
+    if (!colab || !deliverable) return;
+    await acceptDeliverableAndReleaseBounty(colab, deliverable);
+    showToast(`Bounty of ${formatINR(colab.bounty)} released!`);
+  };
+
+  const handleRejectDeliverable = async (
+    colabId: string,
+    deliverableId: string,
+    reason: string
+  ) => {
+    if (!requireAuth()) return;
+    await rejectColabDeliverable(colabId, deliverableId, reason);
+    showToast('Revision feedback sent to contributor');
+  };
+
+  const handleOpenNotification = async (
+    notifId: string,
+    colabId: string,
+    targetTab: WorkspaceTab
+  ) => {
+    if (isAuthenticated && profile.uid !== 'guest-preview') {
+      try {
+        await markNotificationRead(profile.uid, notifId);
+      } catch {
+        // ignore if already read
+      }
+    } else {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
+      );
+    }
+    handleOpenColab(colabId, targetTab);
+  };
+
+  const handleMarkAllRead = async () => {
+    if (isAuthenticated && profile.uid !== 'guest-preview') {
+      const unread = notifications.filter((n) => !n.read);
+      await Promise.all(
+        unread.map((n) => markNotificationRead(profile.uid, n.id))
+      );
+    } else {
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    }
+  };
+
+  const handleSaveProfile = async (updated: UserProfile) => {
+    if (!requireAuth()) return;
+    await updateUserProfileInDb(profile.uid, updated, false);
+    setProfile(updated);
+    showToast('Profile updated');
+  };
+
+  const handleUpdateUserRole = async (uid: string, role: UserRole) => {
+    if (!requireAuth()) return;
+    await updateUserProfileInDb(uid, { role }, true);
+    if (uid === profile.uid) {
+      setProfile((prev) => ({ ...prev, role }));
+    }
+    showToast(`User role updated to ${role}`);
+  };
+
+  const handleToggleUserStatus = async (
+    uid: string,
+    status: 'active' | 'suspended'
+  ) => {
+    if (!requireAuth()) return;
+    await updateUserProfileInDb(uid, { status }, true);
+    showToast(`User status set to ${status}`);
+  };
+
+  const handleAdminUpdateColab = async (
+    colabId: string,
+    updates: Partial<{
+      status: ColabStatus;
+      featured: boolean;
+      disputeNotes: string;
+    }>
+  ) => {
+    if (!requireAuth()) return;
+    await adminUpdateColab(colabId, updates);
+    showToast('Colab updated');
+  };
+
+  const handleAdminDeleteColab = async (colabId: string) => {
+    if (!requireAuth()) return;
+    await adminDeleteColab(colabId);
+    if (selectedColabId === colabId) {
+      setScreen('home');
+    }
+    showToast('Colab permanently deleted');
+  };
+
+  const handleCreateOrg = async (params: {
+    name: string;
+    type: Organization['type'];
+    adminEmail: string;
+    teamSize: number;
+  }) => {
+    if (!requireAuth()) return;
+    const orgId = await saveOrganizationAndResources({
+      name: params.name,
+      type: params.type,
+      adminId: profile.uid,
+      adminEmail: params.adminEmail,
+      brandColor: '#06B6D4',
+      teamSize: params.teamSize,
+      linkedResources: [],
+    });
+    if (!profile.orgId) {
+      await updateUserProfileInDb(profile.uid, { orgId }, false);
+      setProfile((prev) => ({ ...prev, orgId }));
+    }
+    showToast(`Organization "${params.name}" created`);
+  };
+
+  const handleMarkPayoutCompleted = async (paymentId: string) => {
+    if (!requireAuth()) return;
+    await adminMarkPayoutCompleted(paymentId);
+    showToast('Payout marked as completed');
+  };
+
+  const handleSavePlatformConfig = async (next: PlatformConfig) => {
+    if (!requireAuth()) return;
+    await adminUpdatePlatformConfig(next);
+    setPlatformConfig(next);
+    showToast('Platform settings saved');
+  };
+
+  const handleWizardComplete = async (params: {
+    profileUpdates: Partial<UserProfile>;
+    orgPayload?: {
+      orgId?: string;
+      name: string;
+      type: Organization['type'];
+      adminEmail: string;
+      brandColor: string;
+      teamSize: number;
+      linkedResources: LinkedResource[];
+    };
+  }) => {
+    if (!requireAuth()) return;
+
+    let resolvedOrgId = profile.orgId;
+    if (params.orgPayload) {
+      resolvedOrgId = await saveOrganizationAndResources({
+        orgId: params.orgPayload.orgId,
+        name: params.orgPayload.name,
+        type: params.orgPayload.type,
+        adminId: profile.uid,
+        adminEmail: params.orgPayload.adminEmail,
+        brandColor: params.orgPayload.brandColor,
+        teamSize: params.orgPayload.teamSize,
+        linkedResources: params.orgPayload.linkedResources,
+      });
+    }
+
+    const mergedUpdates: Partial<UserProfile> = {
+      ...params.profileUpdates,
+      ...(resolvedOrgId ? { orgId: resolvedOrgId } : {}),
+      onboardingCompleted: true,
+    };
+
+    // Keep role immutable for non-superadmin self-updates per firestore.rules
+    await updateUserProfileInDb(profile.uid, mergedUpdates, false);
+    setProfile((prev) => ({
+      ...prev,
+      ...mergedUpdates,
+      role: prev.role,
+    }));
+    showToast('Workspace & SunMedX Ecosystem saved');
+  };
+
+  const myOrg = useMemo(
+    () =>
+      organizations.find((o) => o.id === profile.orgId) ??
+      organizations.find((o) => o.adminId === profile.uid) ??
+      organizations[0],
+    [organizations, profile.orgId, profile.uid]
+  );
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const screenTitle =
+    screen === 'home'
+      ? 'Explore Colabs'
+      : screen === 'create'
+      ? 'Create New Colab'
+      : screen === 'workspace'
+      ? activeColab?.title ?? 'Colab Workspace'
+      : screen === 'alerts'
+      ? 'Alerts'
+      : screen === 'profile'
+      ? 'Profile & Wallet'
+      : screen === 'admin'
+      ? 'Admin Console'
+      : 'SunMedX Setup Wizard';
+
+  return (
+    <AppShell
+      activeScreen={screen}
+      onNavigate={handleNavigate}
+      unreadCount={unreadCount}
+      isDark={isDark}
+      onToggleDark={() => setIsDark((d) => !d)}
+      profile={profile}
+      isAuthenticated={isAuthenticated}
+      onSignIn={handleSignIn}
+      onSignOut={handleSignOut}
+      isOffline={isOffline}
+      platformConfig={platformConfig}
+      screenTitle={screenTitle}
+    >
+      {platformConfig.maintenanceMode && profile.role !== 'superadmin' ? (
+        <div className="max-w-xl mx-auto my-12 rounded-xl bg-white dark:bg-[#111827] border border-amber-300 dark:border-amber-700/60 p-8 text-center space-y-3 shadow-sm">
+          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+            Scheduled Maintenance in Progress
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            SunMedX Colab is undergoing clinical infrastructure upgrades. Active
+            escrow bounties remain protected and workspaces will resume shortly.
+          </p>
+        </div>
+      ) : (
+        <>
+          {screen === 'home' && (
+            <HomeFeed
+              colabs={enrichedColabs}
+              isLoading={isFeedLoading}
+              isAuthenticated={isAuthenticated}
+              onSignIn={handleSignIn}
+              onOpenColab={(id) => handleOpenColab(id, 'problem')}
+              onStartCreate={() => handleNavigate('create')}
+            />
+          )}
+
+          {screen === 'create' && (
+            <CreateColab
+              savedDraft={draft}
+              profile={profile}
+              platformConfig={platformConfig}
+              onSaveDraft={(nextDraft) => setDraft(nextDraft)}
+              onDiscardDraft={() => setDraft(null)}
+              onPublish={handlePublishColab}
+              onCancel={() => handleNavigate('home')}
+            />
+          )}
+
+          {screen === 'workspace' && activeColab && (
+            <ColabWorkspace
+              colab={activeColab}
+              activeTab={workspaceTab}
+              onChangeTab={setWorkspaceTab}
+              profile={profile}
+              isAuthenticated={isAuthenticated}
+              onBack={() => handleNavigate('home')}
+              onShare={handleShareColab}
+              onToggleJoin={handleToggleJoin}
+              onAddHypothesis={handleAddHypothesis}
+              onToggleUpvote={handleToggleUpvote}
+              onDeleteHypothesis={handleDeleteHypothesis}
+              onAddInsight={handleAddInsight}
+              onSubmitDeliverable={handleSubmitDeliverable}
+              onReleaseBounty={handleReleaseBounty}
+              onRejectDeliverable={handleRejectDeliverable}
+            />
+          )}
+
+          {screen === 'alerts' && (
+            <AlertsScreen
+              notifications={notifications}
+              onOpenNotification={handleOpenNotification}
+              onMarkAllRead={handleMarkAllRead}
+            />
+          )}
+
+          {screen === 'profile' && (
+            <ProfileScreen
+              profile={profile}
+              colabs={enrichedColabs}
+              payments={payments}
+              organizations={organizations}
+              onSaveProfile={handleSaveProfile}
+              onOpenColab={(id) => handleOpenColab(id, 'problem')}
+              onOpenWizard={() => handleNavigate('wizard')}
+            />
+          )}
+
+          {screen === 'admin' &&
+            (profile.role === 'superadmin' || profile.role === 'orgadmin') && (
+              <AdminDashboard
+                currentUser={profile}
+                users={adminUsers.length > 0 ? adminUsers : [profile]}
+                colabs={enrichedColabs}
+                organizations={organizations}
+                payments={payments}
+                platformConfig={platformConfig}
+                onUpdateUserRole={handleUpdateUserRole}
+                onToggleUserStatus={handleToggleUserStatus}
+                onUpdateColab={handleAdminUpdateColab}
+                onDeleteColab={handleAdminDeleteColab}
+                onOpenColab={(id) => handleOpenColab(id, 'problem')}
+                onCreateOrg={handleCreateOrg}
+                onOpenResourceWizard={() => handleNavigate('wizard')}
+                onMarkPayoutCompleted={handleMarkPayoutCompleted}
+                onSavePlatformConfig={handleSavePlatformConfig}
+              />
+            )}
+
+          {screen === 'wizard' && (
+            <SetupWizard
+              profile={profile}
+              existingOrg={myOrg}
+              onComplete={handleWizardComplete}
+              onGoCreateColab={() => handleNavigate('create')}
+              onGoExplore={() => handleNavigate('home')}
+              onGoAdmin={() => handleNavigate('admin')}
+            />
+          )}
+        </>
+      )}
+
+      {/* Subtle Toast Confirmation */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 px-4 py-3 rounded-lg bg-[#0F172A] dark:bg-white text-white dark:text-[#0F172A] text-sm font-semibold shadow-lg animate-fade-in"
+        >
+          {toastMessage}
+        </div>
+      )}
+    </AppShell>
+  );
+}
