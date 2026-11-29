@@ -42,6 +42,15 @@ export async function uploadDeliverableFile(
   file: File,
   onProgress?: (percent: number) => void
 ): Promise<{ fileName: string; fileSize: string; fileUrl: string }> {
+  if (!storage) {
+    onProgress?.(100);
+    return {
+      fileName: file.name,
+      fileSize: formatFileSize(file.size),
+      fileUrl: '',
+    };
+  }
+
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = `colabs/${colabId}/deliverables/${Date.now()}_${safeName}`;
   const storageRef = ref(storage, storagePath);
@@ -96,6 +105,7 @@ export async function uploadProfilePhoto(
   userId: string,
   file: File
 ): Promise<string> {
+  if (!storage) return '';
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storageRef = ref(storage, `users/${userId}/avatar_${safeName}`);
   try {

@@ -2,13 +2,35 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+
   return {
     plugins: [
       react(),
       tailwindcss(),
+      // Dev-only endpoint mirroring src/worker.ts so FIREBASE_API_KEY works in both dev and Cloudflare Workers
+      {
+        name: 'firebase-runtime-config-dev',
+        configureServer(server) {
+          server.middlewares.use('/api/firebase-config', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(
+              JSON.stringify({
+                apiKey:
+                  process.env.FIREBASE_API_KEY ||
+                  process.env.VITE_FIREBASE_API_KEY ||
+                  env.FIREBASE_API_KEY ||
+                  env.VITE_FIREBASE_API_KEY ||
+                  '',
+              }),
+            );
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

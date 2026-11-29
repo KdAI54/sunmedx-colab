@@ -28,7 +28,7 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_ORGANIZATIONS,
 } from './data/seedData';
-import { auth, db, googleProvider } from './lib/firebase';
+import { auth, db, googleProvider, isFirebaseConfigured } from './lib/firebase';
 import {
   acceptDeliverableAndReleaseBounty,
   addColabHypothesis,
@@ -198,6 +198,12 @@ export default function App() {
 
   // Firebase Auth listener
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setIsAuthenticated(false);
+      setIsFeedLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         setIsAuthenticated(false);
@@ -368,6 +374,12 @@ export default function App() {
     null;
 
   const handleSignIn = async () => {
+    if (!isFirebaseConfigured || !auth) {
+      showToast(
+        'Firebase API key is not configured. Set FIREBASE_API_KEY in Cloudflare Worker Variables or VITE_FIREBASE_API_KEY in build settings.'
+      );
+      return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('Welcome to SunMedX Colab');
@@ -380,6 +392,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (!auth) return;
     try {
       await signOut(auth);
       setScreen('home');
