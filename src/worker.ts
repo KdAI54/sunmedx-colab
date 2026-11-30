@@ -1,4 +1,46 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+const ALLOWED_MODELS = {
+  gemini: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const,
+  claude: ['claude-sonnet-4-6', 'claude-haiku-4-5'] as const,
+  gpt4o: ['gpt-4o', 'gpt-4o-mini'] as const,
+};
+
+function extractReadableError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || fallback);
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') || trimmed.includes('"error"')) {
+    try {
+      const jsonStart = trimmed.indexOf('{');
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        error?: { code?: number; message?: string; status?: string };
+        message?: string;
+      };
+      if (parsed.error?.code === 503 || parsed.error?.status === 'UNAVAILABLE') {
+        return 'This model is temporarily experiencing high demand (503). Please try Gemini 3.1 Flash Lite or retry shortly.';
+      }
+      if (parsed.error?.message) return parsed.error.message;
+      if (parsed.message) return parsed.message;
+    } catch {
+      // fall through
+    }
+  }
+  return trimmed || fallback;
+}
+
+function isTransientDemandError(err: unknown): boolean {
+  const msg = (
+    err instanceof Error ? err.message : String(err || '')
+  ).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted')
+  );
+}
 
 interface AssetFetcher {
   fetch(input: Request | string): Promise<Response>;
@@ -63,6 +105,7 @@ export default {
             claude: Boolean(env.ANTHROPIC_API_KEY),
             gpt4o: Boolean(env.OPENAI_API_KEY),
           },
+          models: ALLOWED_MODELS,
         }),
         {
           headers: {
@@ -81,6 +124,8 @@ export default {
       try {
         const body = (await request.json()) as {
           engine?: string;
+          model?: string;
+          autoFallback?: boolean;
           systemPrompt?: string;
           prompt?: string;
           depth?: string;
@@ -88,6 +133,7 @@ export default {
         const engine = body.engine || 'gemini';
         const systemPrompt = String(body.systemPrompt || '');
         const prompt = String(body.prompt || '').trim();
+        const autoFallback = body.autoFallback !== false;
         const maxTokens =
           body.depth === 'quick'
             ? 1024
@@ -113,37 +159,87 @@ export default {
               { status: 501, headers: jsonHeaders }
             );
           }
+
+          const primaryModel = ALLOWED_MODELS.gemini.includes(
+            body.model as (typeof ALLOWED_MODELS.gemini)[number]
+          )
+            ? (body.model as (typeof ALLOWED_MODELS.gemini)[number])
+            : 'gemini-4-hydrogen';
+          const alternateModel =
+            primaryModel === 'gemini-4-hydrogen'
+              ? 'gemini-3.1-flash-lite'
+              : 'gemini-4-hydrogen';
+
+          const thinkingLevel =
+            body.depth === 'quick'
+              ? ThinkingLevel.LOW
+              : body.depth === 'deep'
+                ? ThinkingLevel.HIGH
+                : ThinkingLevel.MEDIUM;
+
           const ai = new GoogleGenAI({
             apiKey: env.GEMINI_API_KEY,
             httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
           });
-          const response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: prompt,
-            config: {
-              systemInstruction: systemPrompt || undefined,
-              temperature: 0.65,
-              maxOutputTokens: maxTokens,
-            },
-          });
-          const text = response.text?.trim() || '';
-          if (!text) {
-            return new Response(
-              JSON.stringify({
-                ok: false,
-                error: 'Gemini returned an empty response.',
-              }),
-              { status: 502, headers: jsonHeaders }
-            );
+
+          const callGemini = async (modelId: string) => {
+            const response = await ai.models.generateContent({
+              model: modelId,
+              contents: prompt,
+              config: {
+                systemInstruction: systemPrompt || undefined,
+                thinkingConfig: { thinkingLevel },
+              },
+            });
+            return response.text?.trim() || '';
+          };
+
+          const candidates = autoFallback
+            ? [primaryModel, primaryModel, alternateModel]
+            : [primaryModel];
+          let lastErr: unknown = null;
+
+          for (let i = 0; i < candidates.length; i++) {
+            const modelId = candidates[i];
+            if (i === 1) {
+              await new Promise((r) => setTimeout(r, 450));
+            }
+            try {
+              const text = await callGemini(modelId);
+              if (!text) {
+                throw new Error('Gemini returned an empty response.');
+              }
+              return new Response(
+                JSON.stringify({
+                  ok: true,
+                  engine: 'gemini',
+                  model: modelId,
+                  fallbackFrom:
+                    modelId !== primaryModel ? primaryModel : undefined,
+                  content: text,
+                }),
+                { headers: jsonHeaders }
+              );
+            } catch (err) {
+              lastErr = err;
+              if (!isTransientDemandError(err) || i === candidates.length - 1) {
+                break;
+              }
+            }
           }
+
           return new Response(
             JSON.stringify({
-              ok: true,
-              engine: 'gemini',
-              model: 'gemini-4-hydrogen',
-              content: text,
+              ok: false,
+              error: extractReadableError(
+                lastErr,
+                'Gemini request could not be completed.'
+              ),
             }),
-            { headers: jsonHeaders }
+            {
+              status: isTransientDemandError(lastErr) ? 503 : 502,
+              headers: jsonHeaders,
+            }
           );
         }
 
@@ -159,6 +255,12 @@ export default {
               { status: 501, headers: jsonHeaders }
             );
           }
+          const modelId = ALLOWED_MODELS.claude.includes(
+            body.model as (typeof ALLOWED_MODELS.claude)[number]
+          )
+            ? (body.model as string)
+            : 'claude-sonnet-4-6';
+
           const upstream = await fetch(
             'https://api.anthropic.com/v1/messages',
             {
@@ -169,7 +271,7 @@ export default {
                 'anthropic-version': '2023-06-01',
               },
               body: JSON.stringify({
-                model: 'claude-sonnet-4-6',
+                model: modelId,
                 max_tokens: maxTokens,
                 system: systemPrompt,
                 messages: [{ role: 'user', content: prompt }],
@@ -193,7 +295,7 @@ export default {
             JSON.stringify({
               ok: true,
               engine: 'claude',
-              model: 'claude-sonnet-4-6',
+              model: modelId,
               content: data.content?.[0]?.text?.trim() || '',
             }),
             { headers: jsonHeaders }
@@ -212,6 +314,12 @@ export default {
               { status: 501, headers: jsonHeaders }
             );
           }
+          const modelId = ALLOWED_MODELS.gpt4o.includes(
+            body.model as (typeof ALLOWED_MODELS.gpt4o)[number]
+          )
+            ? (body.model as string)
+            : 'gpt-4o';
+
           const upstream = await fetch(
             'https://api.openai.com/v1/chat/completions',
             {
@@ -221,7 +329,7 @@ export default {
                 Authorization: `Bearer ${env.OPENAI_API_KEY}`,
               },
               body: JSON.stringify({
-                model: 'gpt-4o',
+                model: modelId,
                 max_tokens: maxTokens,
                 temperature: 0.65,
                 messages: [
@@ -250,7 +358,7 @@ export default {
             JSON.stringify({
               ok: true,
               engine: 'gpt4o',
-              model: 'gpt-4o',
+              model: modelId,
               content: data.choices?.[0]?.message?.content?.trim() || '',
             }),
             { headers: jsonHeaders }
@@ -265,8 +373,7 @@ export default {
         return new Response(
           JSON.stringify({
             ok: false,
-            error:
-              err instanceof Error ? err.message : 'AI generation failed.',
+            error: extractReadableError(err, 'AI generation failed.'),
           }),
           { status: 500, headers: jsonHeaders }
         );

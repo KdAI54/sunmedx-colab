@@ -1,9 +1,49 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import {GoogleGenAI} from '@google/genai';
+import {GoogleGenAI, ThinkingLevel} from '@google/genai';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
+
+const ALLOWED_MODELS = {
+  gemini: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const,
+  claude: ['claude-sonnet-4-6', 'claude-haiku-4-5'] as const,
+  gpt4o: ['gpt-4o', 'gpt-4o-mini'] as const,
+};
+
+function extractReadableError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || fallback);
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') || trimmed.includes('"error"')) {
+    try {
+      const jsonStart = trimmed.indexOf('{');
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        error?: {code?: number; message?: string; status?: string};
+        message?: string;
+      };
+      if (parsed.error?.code === 503 || parsed.error?.status === 'UNAVAILABLE') {
+        return 'This model is temporarily experiencing high demand (503). Please try Gemini 3.1 Flash Lite or retry shortly.';
+      }
+      if (parsed.error?.message) return parsed.error.message;
+      if (parsed.message) return parsed.message;
+    } catch {
+      // fall through
+    }
+  }
+  return trimmed || fallback;
+}
+
+function isTransientDemandError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted')
+  );
+}
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -40,6 +80,7 @@ export default defineConfig(({mode}) => {
                   claude: Boolean(resolveKey('ANTHROPIC_API_KEY')),
                   gpt4o: Boolean(resolveKey('OPENAI_API_KEY')),
                 },
+                models: ALLOWED_MODELS,
               }),
             );
           });
@@ -64,6 +105,8 @@ export default defineConfig(({mode}) => {
                 Buffer.concat(chunks).toString('utf8') || '{}',
               ) as {
                 engine?: string;
+                model?: string;
+                autoFallback?: boolean;
                 systemPrompt?: string;
                 prompt?: string;
                 depth?: string;
@@ -72,6 +115,7 @@ export default defineConfig(({mode}) => {
               const engine = body.engine || 'gemini';
               const systemPrompt = String(body.systemPrompt || '');
               const prompt = String(body.prompt || '').trim();
+              const autoFallback = body.autoFallback !== false;
               const maxTokens =
                 body.depth === 'quick'
                   ? 1024
@@ -101,36 +145,83 @@ export default defineConfig(({mode}) => {
                   );
                   return;
                 }
+
+                const primaryModel = ALLOWED_MODELS.gemini.includes(
+                  body.model as (typeof ALLOWED_MODELS.gemini)[number],
+                )
+                  ? (body.model as (typeof ALLOWED_MODELS.gemini)[number])
+                  : 'gemini-4-hydrogen';
+                const alternateModel =
+                  primaryModel === 'gemini-4-hydrogen'
+                    ? 'gemini-3.1-flash-lite'
+                    : 'gemini-4-hydrogen';
+
+                const thinkingLevel =
+                  body.depth === 'quick'
+                    ? ThinkingLevel.LOW
+                    : body.depth === 'deep'
+                      ? ThinkingLevel.HIGH
+                      : ThinkingLevel.MEDIUM;
+
                 const ai = new GoogleGenAI({
                   apiKey,
                   httpOptions: {headers: {'User-Agent': 'aistudio-build'}},
                 });
-                const response = await ai.models.generateContent({
-                  model: 'gemini-4-hydrogen',
-                  contents: prompt,
-                  config: {
-                    systemInstruction: systemPrompt || undefined,
-                    temperature: 0.65,
-                    maxOutputTokens: maxTokens,
-                  },
-                });
-                const text = response.text?.trim() || '';
-                if (!text) {
-                  res.statusCode = 502;
-                  res.end(
-                    JSON.stringify({
-                      ok: false,
-                      error: 'Gemini returned an empty response.',
-                    }),
-                  );
-                  return;
+
+                const callGemini = async (modelId: string) => {
+                  const response = await ai.models.generateContent({
+                    model: modelId,
+                    contents: prompt,
+                    config: {
+                      systemInstruction: systemPrompt || undefined,
+                      thinkingConfig: {thinkingLevel},
+                    },
+                  });
+                  return response.text?.trim() || '';
+                };
+
+                const candidates = autoFallback
+                  ? [primaryModel, primaryModel, alternateModel]
+                  : [primaryModel];
+                let lastErr: unknown = null;
+
+                for (let i = 0; i < candidates.length; i++) {
+                  const modelId = candidates[i];
+                  if (i === 1) {
+                    await new Promise((r) => setTimeout(r, 450));
+                  }
+                  try {
+                    const text = await callGemini(modelId);
+                    if (!text) {
+                      throw new Error('Gemini returned an empty response.');
+                    }
+                    res.end(
+                      JSON.stringify({
+                        ok: true,
+                        engine: 'gemini',
+                        model: modelId,
+                        fallbackFrom:
+                          modelId !== primaryModel ? primaryModel : undefined,
+                        content: text,
+                      }),
+                    );
+                    return;
+                  } catch (err) {
+                    lastErr = err;
+                    if (!isTransientDemandError(err) || i === candidates.length - 1) {
+                      break;
+                    }
+                  }
                 }
+
+                res.statusCode = isTransientDemandError(lastErr) ? 503 : 502;
                 res.end(
                   JSON.stringify({
-                    ok: true,
-                    engine: 'gemini',
-                    model: 'gemini-4-hydrogen',
-                    content: text,
+                    ok: false,
+                    error: extractReadableError(
+                      lastErr,
+                      'Gemini request could not be completed.',
+                    ),
                   }),
                 );
                 return;
@@ -150,6 +241,12 @@ export default defineConfig(({mode}) => {
                   );
                   return;
                 }
+                const modelId = ALLOWED_MODELS.claude.includes(
+                  body.model as (typeof ALLOWED_MODELS.claude)[number],
+                )
+                  ? (body.model as string)
+                  : 'claude-sonnet-4-6';
+
                 const upstream = await fetch(
                   'https://api.anthropic.com/v1/messages',
                   {
@@ -160,7 +257,7 @@ export default defineConfig(({mode}) => {
                       'anthropic-version': '2023-06-01',
                     },
                     body: JSON.stringify({
-                      model: 'claude-sonnet-4-6',
+                      model: modelId,
                       max_tokens: maxTokens,
                       system: systemPrompt,
                       messages: [{role: 'user', content: prompt}],
@@ -187,7 +284,7 @@ export default defineConfig(({mode}) => {
                   JSON.stringify({
                     ok: true,
                     engine: 'claude',
-                    model: 'claude-sonnet-4-6',
+                    model: modelId,
                     content: text,
                   }),
                 );
@@ -208,6 +305,12 @@ export default defineConfig(({mode}) => {
                   );
                   return;
                 }
+                const modelId = ALLOWED_MODELS.gpt4o.includes(
+                  body.model as (typeof ALLOWED_MODELS.gpt4o)[number],
+                )
+                  ? (body.model as string)
+                  : 'gpt-4o';
+
                 const upstream = await fetch(
                   'https://api.openai.com/v1/chat/completions',
                   {
@@ -217,7 +320,7 @@ export default defineConfig(({mode}) => {
                       Authorization: `Bearer ${apiKey}`,
                     },
                     body: JSON.stringify({
-                      model: 'gpt-4o',
+                      model: modelId,
                       max_tokens: maxTokens,
                       temperature: 0.65,
                       messages: [
@@ -249,7 +352,7 @@ export default defineConfig(({mode}) => {
                   JSON.stringify({
                     ok: true,
                     engine: 'gpt4o',
-                    model: 'gpt-4o',
+                    model: modelId,
                     content: text,
                   }),
                 );
@@ -265,10 +368,7 @@ export default defineConfig(({mode}) => {
               res.end(
                 JSON.stringify({
                   ok: false,
-                  error:
-                    err instanceof Error
-                      ? err.message
-                      : 'AI generation failed.',
+                  error: extractReadableError(err, 'AI generation failed.'),
                 }),
               );
             }

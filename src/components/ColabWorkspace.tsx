@@ -56,6 +56,8 @@ interface ColabWorkspaceProps {
     colab: Colab,
     params: {
       engine: AIEngineId;
+      model: string;
+      autoFallback: boolean;
       outputType: AIOutputType;
       depth: AIDepth;
       extraContext: string;
@@ -285,6 +287,8 @@ export function ColabWorkspace({
 
   const handleRunAISolve = async (params: {
     engine: AIEngineId;
+    model: string;
+    autoFallback: boolean;
     outputType: AIOutputType;
     depth: AIDepth;
     extraContext: string;

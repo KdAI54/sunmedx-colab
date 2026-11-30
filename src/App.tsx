@@ -698,6 +698,8 @@ export default function App() {
     colab: Colab,
     params: {
       engine: AIEngineId;
+      model: string;
+      autoFallback: boolean;
       outputType: AIOutputType;
       depth: AIDepth;
       extraContext: string;
@@ -707,6 +709,8 @@ export default function App() {
     const result = await solveColabWithAIRequest({
       colab,
       engine: params.engine,
+      model: params.model,
+      autoFallback: params.autoFallback,
       outputType: params.outputType,
       depth: params.depth,
       extraContext: params.extraContext,
@@ -715,13 +719,17 @@ export default function App() {
       colab,
       profile,
       aiEngine: params.engine,
-      aiEngineName: AI_ENGINES[params.engine].name,
+      aiEngineName: result.modelLabel || AI_ENGINES[params.engine].name,
       outputType: params.outputType,
       depth: params.depth,
       content: result.content,
     });
     setWorkspaceTab('hypotheses');
-    showToast(`✨ ${AI_ENGINES[params.engine].name} analysis posted!`);
+    showToast(
+      result.fallbackFrom
+        ? `✨ ${result.modelLabel} posted analysis (auto-switched from busy model)`
+        : `✨ ${result.modelLabel} analysis posted!`
+    );
   };
 
   const handleToggleUpvote = async (colabId: string, hypothesisId: string) => {

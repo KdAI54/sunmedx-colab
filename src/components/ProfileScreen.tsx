@@ -24,7 +24,9 @@ import {
   AI_ENGINES,
   fetchAvailableAIEngines,
   getDefaultAIEngine,
+  getDefaultAIModel,
   setDefaultAIEngine,
+  setDefaultAIModel,
   type AIEngineAvailability,
 } from '../lib/aiSolve';
 import {
@@ -68,6 +70,9 @@ export function ProfileScreen({
   const [withdrawMsg, setWithdrawMsg] = useState('');
   const [defaultEngine, setDefaultEngineState] = useState<AIEngineId>(() =>
     getDefaultAIEngine()
+  );
+  const [defaultModel, setDefaultModelState] = useState<string>(() =>
+    getDefaultAIModel(getDefaultAIEngine())
   );
   const [engineAvailability, setEngineAvailability] =
     useState<AIEngineAvailability>({
@@ -513,43 +518,80 @@ export function ProfileScreen({
           })}
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <div className="space-y-0.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="space-y-1">
             <label
               htmlFor="default-ai-engine"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
-              Default AI Engine
+              Default AI Provider
             </label>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              All model requests route securely through SunMedX Colab server endpoints.
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5">
             <select
               id="default-ai-engine"
               value={defaultEngine}
               onChange={(e) => {
                 const next = e.target.value as AIEngineId;
+                const nextModel = getDefaultAIModel(next);
                 setDefaultEngineState(next);
+                setDefaultModelState(nextModel);
                 setDefaultAIEngine(next);
                 setEngineSavedMsg(`Default set to ${AI_ENGINES[next].name}`);
                 window.setTimeout(() => setEngineSavedMsg(''), 2500);
               }}
-              className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
             >
               {AI_ENGINE_LIST.map((engine) => (
                 <option key={engine.id} value={engine.id}>
-                  {engine.name} ({engine.modelLabel})
+                  {engine.name}{' '}
+                  {engineAvailability[engine.id]
+                    ? '(Available)'
+                    : '(Server key needed)'}
                 </option>
               ))}
             </select>
-            {engineSavedMsg && (
-              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                {engineSavedMsg}
-              </span>
-            )}
           </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="default-ai-model"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              Default AI Model
+            </label>
+            <select
+              id="default-ai-model"
+              value={defaultModel}
+              onChange={(e) => {
+                const nextModel = e.target.value;
+                setDefaultModelState(nextModel);
+                setDefaultAIModel(defaultEngine, nextModel);
+                const label =
+                  AI_ENGINES[defaultEngine].models.find(
+                    (m) => m.id === nextModel
+                  )?.label ?? nextModel;
+                setEngineSavedMsg(`Default model set to ${label}`);
+                window.setTimeout(() => setEngineSavedMsg(''), 2500);
+              }}
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+            >
+              {AI_ENGINES[defaultEngine].models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} · {m.speedTag}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            All model requests route securely through SunMedX Colab server endpoints.
+          </p>
+          {engineSavedMsg && (
+            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              {engineSavedMsg}
+            </span>
+          )}
         </div>
       </section>
 
