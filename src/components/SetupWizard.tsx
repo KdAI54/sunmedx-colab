@@ -47,8 +47,8 @@ const TIPS = [
     body: 'Linking BME Portal and Agentic Biomed gives your engineering team unified asset context.',
   },
   {
-    title: 'Peer Review Earns 5% Validator Fees',
-    body: 'Verified clinical specialists can review submissions and earn validator payouts alongside solvers.',
+    title: 'Peer Review Earns 5% Validator Recognition',
+    body: 'Verified clinical specialists can review submissions and earn validator recognition alongside solvers.',
   },
 ];
 
@@ -247,12 +247,12 @@ export function SetupWizard({
     {
       id: 'contributor',
       title: 'Contributor',
-      desc: 'I want to solve biomedical challenges and earn bounties.',
+      desc: 'I want to solve biomedical challenges and earn ⊕ Colab Recognition.',
     },
     {
       id: 'validator',
       title: 'Validator',
-      desc: 'I want to peer-review deliverables and earn validator fees.',
+      desc: 'I want to peer-review deliverables and earn validator recognition.',
     },
     {
       id: 'orgadmin',

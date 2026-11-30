@@ -7,16 +7,26 @@ import {
   Edit3,
   MapPin,
   SlidersHorizontal,
+  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
 import type {
+  AIEngineId,
   Colab,
   Organization,
   PaymentRecord,
   UserProfile,
 } from '../types/colab';
 import { formatINR } from '../data/seedData';
+import {
+  AI_ENGINE_LIST,
+  AI_ENGINES,
+  fetchAvailableAIEngines,
+  getDefaultAIEngine,
+  setDefaultAIEngine,
+  type AIEngineAvailability,
+} from '../lib/aiSolve';
 import {
   AvatarCircle,
   RoleBadgeText,
@@ -56,6 +66,26 @@ export function ProfileScreen({
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [upiInput, setUpiInput] = useState(profile.payoutUpiOrAccount ?? '');
   const [withdrawMsg, setWithdrawMsg] = useState('');
+  const [defaultEngine, setDefaultEngineState] = useState<AIEngineId>(() =>
+    getDefaultAIEngine()
+  );
+  const [engineAvailability, setEngineAvailability] =
+    useState<AIEngineAvailability>({
+      gemini: true,
+      claude: false,
+      gpt4o: false,
+    });
+  const [engineSavedMsg, setEngineSavedMsg] = useState('');
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchAvailableAIEngines().then((avail) => {
+      if (active) setEngineAvailability(avail);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const createdColabs = colabs.filter((c) => c.isOwner);
   const contributedColabs = colabs.filter((c) => c.joinedByMe && !c.isOwner);
@@ -105,7 +135,9 @@ export function ProfileScreen({
       ...profile,
       payoutUpiOrAccount: upiInput.trim(),
     });
-    setWithdrawMsg('Payout method saved. Admin processes MVP payouts within 24h.');
+    setWithdrawMsg(
+      'Recognition method saved. Admin processes MVP recognition awards within 24h.'
+    );
   };
 
   const myOrgs = organizations.filter(
@@ -297,13 +329,13 @@ export function ProfileScreen({
         </div>
       </section>
 
-      {/* Wallet & Payouts Card */}
+      {/* Wallet & Recognition Card */}
       <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <Wallet className="w-5 h-5 text-[#F4A724]" />
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Bounty Wallet
+              <span className="text-[#10B981]">⊕</span> Colab Wallet
             </h3>
           </div>
 
@@ -312,7 +344,7 @@ export function ProfileScreen({
             onClick={() => setShowWithdrawModal(true)}
             className="h-9 px-4 rounded-lg bg-[#F4A724] hover:bg-[#e59816] text-slate-950 text-xs font-semibold cursor-pointer"
           >
-            Withdraw Payout
+            Withdraw Recognition
           </button>
         </div>
 
@@ -327,7 +359,7 @@ export function ProfileScreen({
           </div>
           <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Pending Payouts
+              Pending Recognition
             </p>
             <p className="mt-1 text-lg font-mono-tabular font-bold text-[#F4A724]">
               {formatINR(profile.pendingPayouts)}
@@ -426,6 +458,101 @@ export function ProfileScreen({
         )}
       </section>
 
+      {/* AI Engine Configuration */}
+      <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="w-5 h-5 text-[#06B6D4]" />
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                AI Engine Configuration
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Server-managed AI engines for Colab hypotheses, protocols, and checklists.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+          {AI_ENGINE_LIST.map((engine) => {
+            const connected = engineAvailability[engine.id];
+            return (
+              <div
+                key={engine.id}
+                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: engine.color }}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {engine.name}{' '}
+                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                        · {engine.provider}
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {engine.tagline}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`text-xs font-semibold px-2.5 py-1 rounded-md ${
+                    connected
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {connected ? 'Connected ✓' : 'Server secret needed'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <div className="space-y-0.5">
+            <label
+              htmlFor="default-ai-engine"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              Default AI Engine
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              All model requests route securely through SunMedX Colab server endpoints.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <select
+              id="default-ai-engine"
+              value={defaultEngine}
+              onChange={(e) => {
+                const next = e.target.value as AIEngineId;
+                setDefaultEngineState(next);
+                setDefaultAIEngine(next);
+                setEngineSavedMsg(`Default set to ${AI_ENGINES[next].name}`);
+                window.setTimeout(() => setEngineSavedMsg(''), 2500);
+              }}
+              className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+            >
+              {AI_ENGINE_LIST.map((engine) => (
+                <option key={engine.id} value={engine.id}>
+                  {engine.name} ({engine.modelLabel})
+                </option>
+              ))}
+            </select>
+            {engineSavedMsg && (
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {engineSavedMsg}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Recent Colabs with Tabs */}
       <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -500,14 +627,14 @@ export function ProfileScreen({
             className="max-w-md w-full rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-xl"
           >
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Withdraw Bounty Balance
+              Withdraw Recognition Balance
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Available balance:{' '}
               <span className="font-mono-tabular font-bold text-emerald-600">
                 {formatINR(totalEarned)}
               </span>
-              . Enter your UPI ID or NEFT account reference for MVP payout
+              . Enter your UPI ID or NEFT account reference for MVP recognition
               processing.
             </p>
             <input
@@ -537,7 +664,7 @@ export function ProfileScreen({
                 type="submit"
                 className="h-9 px-4 rounded-lg bg-[#F4A724] hover:bg-[#e59816] text-slate-950 text-xs font-semibold cursor-pointer"
               >
-                Save Payout Details
+                Save Recognition Details
               </button>
             </div>
           </form>

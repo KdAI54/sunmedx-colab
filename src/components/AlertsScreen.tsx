@@ -5,6 +5,7 @@ import {
   DollarSign,
   FileCheck2,
   Lightbulb,
+  Sparkles,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -39,6 +40,10 @@ export function AlertsScreen({
         return (
           <Lightbulb className="w-4 h-4 text-amber-700 dark:text-[#F4A724]" />
         );
+      case 'ai_hypothesis':
+        return (
+          <Sparkles className="w-4 h-4 text-[#0891B2] dark:text-[#06B6D4]" />
+        );
       case 'contributor_joined':
         return (
           <UserCheck className="w-4 h-4 text-[#0891B2] dark:text-[#06B6D4]" />
@@ -64,7 +69,7 @@ export function AlertsScreen({
             Activity &amp; Alerts
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Real-time updates on your Colabs, peer hypotheses, and bounty releases.
+            Real-time updates on your Colabs, peer hypotheses, AI insights, and ⊕ Colab awards.
           </p>
         </div>
 

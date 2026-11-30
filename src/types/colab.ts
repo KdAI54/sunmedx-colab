@@ -47,6 +47,16 @@ export type FeedFilter = 'All' | 'Open' | 'In Progress' | 'Closed' | 'My Colabs'
 
 export type InsightType = 'Data' | 'Protocol' | 'Research' | 'Tool';
 
+export type AIEngineId = 'gemini' | 'claude' | 'gpt4o';
+
+export type AIOutputType =
+  | 'hypothesis'
+  | 'full_solution'
+  | 'checklist'
+  | 'protocol';
+
+export type AIDepth = 'quick' | 'standard' | 'deep';
+
 export interface Hypothesis {
   id: string;
   colabId: string;
@@ -59,6 +69,11 @@ export interface Hypothesis {
   upvoterIds: string[];
   replyCount?: number;
   upvotedByMe?: boolean;
+  isAI?: boolean;
+  aiEngine?: AIEngineId;
+  aiEngineName?: string;
+  outputType?: AIOutputType;
+  depth?: AIDepth;
 }
 
 export interface Insight {
@@ -219,6 +234,7 @@ export interface PaymentRecord {
 
 export type NotificationType =
   | 'hypothesis_added'
+  | 'ai_hypothesis'
   | 'bounty_released'
   | 'contributor_joined'
   | 'deliverable_submitted'
@@ -245,6 +261,8 @@ export interface PlatformConfig {
   minBounty: number;
   announcementBanner: string;
   featuredDomains: string[];
+  razorpayMode?: 'test' | 'live';
+  stripeStatus?: 'coming_soon' | 'active';
 }
 
 export interface FeeBreakdown {

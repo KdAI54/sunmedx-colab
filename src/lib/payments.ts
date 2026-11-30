@@ -228,15 +228,14 @@ export async function initiateStripePayment(opts: {
   amountUsd: number;
   colabTitle: string;
   userId: string;
+  stripeStatus?: 'coming_soon' | 'active';
   onComingSoon: () => void;
   onSuccess: (paymentIntentRef: string) => void;
   onFailure: (message: string) => void;
 }): Promise<void> {
   const stripeKey = PAYMENT_CONFIG.international.key;
-  if (
-    (PAYMENT_CONFIG.international.status as string) === 'coming_soon' ||
-    !stripeKey
-  ) {
+  const effectiveStatus = opts.stripeStatus ?? PAYMENT_CONFIG.international.status;
+  if (effectiveStatus === 'coming_soon' || !stripeKey) {
     opts.onComingSoon();
     return;
   }

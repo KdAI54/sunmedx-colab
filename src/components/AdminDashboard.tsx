@@ -105,6 +105,10 @@ export function AdminDashboard({
   const [configDraft, setConfigDraft] = useState<PlatformConfig>(platformConfig);
   const [configSavedNotice, setConfigSavedNotice] = useState('');
 
+  React.useEffect(() => {
+    setConfigDraft(platformConfig);
+  }, [platformConfig]);
+
   const isSuper = currentUser.role === 'superadmin';
   const canViewAdmin = hasPermission(currentUser.role, 'VIEW_ADMIN');
 
@@ -211,8 +215,8 @@ export function AdminDashboard({
             </span>
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Manage biomedical users, Colab disputes, escrow payouts, and SunMedX
-            ecosystem integrations.
+            Manage biomedical users, Colab disputes, escrow recognition awards, and
+            SunMedX ecosystem integrations.
           </p>
         </div>
 
@@ -279,7 +283,7 @@ export function AdminDashboard({
             </div>
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Total Bounty Volume
+                <span className="text-[#10B981] font-bold">⊕</span> Recognition Volume
               </p>
               <p className="mt-1 text-2xl font-mono-tabular font-bold text-[#F4A724]">
                 {formatINR(metrics.totalVolume)}
@@ -331,12 +335,12 @@ export function AdminDashboard({
             {/* Fee Allocation Breakdown Chart */}
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 space-y-4">
               <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Bounty Escrow Allocation Model
+                <span className="text-[#10B981]">⊕</span> Colab Allocation Model
               </h3>
               <div className="space-y-3">
                 {[
                   {
-                    label: 'Contributor Net Payout',
+                    label: 'Contributor Net Recognition',
                     pct:
                       100 -
                       platformConfig.platformFeePercent -
@@ -528,7 +532,9 @@ export function AdminDashboard({
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-xs">
                   <th className="py-3 px-4 font-semibold">Colab</th>
                   <th className="py-3 px-4 font-semibold">Owner</th>
-                  <th className="py-3 px-4 font-semibold">Bounty</th>
+                  <th className="py-3 px-4 font-semibold">
+                    <span className="text-[#10B981]">⊕</span> Recognition
+                  </th>
                   <th className="py-3 px-4 font-semibold">Status</th>
                   <th className="py-3 px-4 font-semibold text-right">Actions</th>
                 </tr>
@@ -671,7 +677,7 @@ export function AdminDashboard({
         <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden animate-fade-in">
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Escrow &amp; Payout Ledger
+              Escrow &amp; Recognition Ledger
             </h3>
             <select
               value={paymentFilter}
@@ -681,7 +687,7 @@ export function AdminDashboard({
             >
               <option value="all">All Payments</option>
               <option value="escrowed">Escrowed</option>
-              <option value="payout_pending">Payout Pending</option>
+              <option value="payout_pending">Award Pending</option>
               <option value="completed">Completed</option>
               <option value="disputed">Disputed</option>
             </select>
@@ -730,7 +736,7 @@ export function AdminDashboard({
                             className="h-8 px-3 rounded-md bg-[#10B981] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark Paid</span>
+                            <span>Mark Awarded</span>
                           </button>
                         )}
                       </td>
@@ -745,151 +751,308 @@ export function AdminDashboard({
 
       {/* TAB: PLATFORM CONFIG */}
       {activeTab === 'config' && isSuper && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void onSavePlatformConfig(configDraft).then(() => {
-              setConfigSavedNotice('Platform configuration updated.');
-              window.setTimeout(() => setConfigSavedNotice(''), 3000);
-            });
-          }}
-          className="max-w-2xl rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 space-y-5 animate-fade-in"
-        >
-          <div>
-            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Platform Fee &amp; Banner Settings
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Updates take effect immediately across Colab escrow calculations and
-              the top announcement banner.
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 py-2 border-y border-slate-100 dark:border-slate-800">
+        <div className="space-y-6 animate-fade-in">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onSavePlatformConfig(configDraft).then(() => {
+                setConfigSavedNotice('Platform configuration updated.');
+                window.setTimeout(() => setConfigSavedNotice(''), 3000);
+              });
+            }}
+            className="max-w-3xl rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 space-y-5"
+          >
             <div>
-              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                Maintenance Mode
-              </p>
-              <p className="text-xs text-slate-500">
-                Display maintenance status banner across the workspace.
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Platform Fee &amp; Banner Settings
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Updates take effect immediately across Colab escrow calculations and
+                the top announcement banner.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={configDraft.maintenanceMode}
-              onClick={() =>
-                setConfigDraft({
-                  ...configDraft,
-                  maintenanceMode: !configDraft.maintenanceMode,
-                })
-              }
-              className={`w-12 h-7 rounded-full p-1 transition-colors cursor-pointer ${
-                configDraft.maintenanceMode
-                  ? 'bg-[#EF4444]'
-                  : 'bg-slate-300 dark:bg-slate-700'
-              }`}
-            >
-              <span
-                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                  configDraft.maintenanceMode ? 'translate-x-5' : 'translate-x-0'
+
+            <div className="flex items-center justify-between gap-4 py-2 border-y border-slate-100 dark:border-slate-800">
+              <div>
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Maintenance Mode
+                </p>
+                <p className="text-xs text-slate-500">
+                  Display maintenance status banner across the workspace.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={configDraft.maintenanceMode}
+                onClick={() =>
+                  setConfigDraft({
+                    ...configDraft,
+                    maintenanceMode: !configDraft.maintenanceMode,
+                  })
+                }
+                className={`w-12 h-7 rounded-full p-1 transition-colors cursor-pointer ${
+                  configDraft.maintenanceMode
+                    ? 'bg-[#EF4444]'
+                    : 'bg-slate-300 dark:bg-slate-700'
                 }`}
-              />
-            </button>
-          </div>
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                    configDraft.maintenanceMode ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Platform Fee (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={configDraft.platformFeePercent}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      platformFeePercent: Number(e.target.value),
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Validator Fee (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={configDraft.validatorFeePercent}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      validatorFeePercent: Number(e.target.value),
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Minimum Recognition (₹)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={100000}
+                  step={100}
+                  value={configDraft.minBounty}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      minBounty: Number(e.target.value),
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Platform Fee (%)
+                Global Announcement Banner (leave empty to hide)
               </label>
               <input
-                type="number"
-                min={0}
-                max={50}
-                value={configDraft.platformFeePercent}
+                type="text"
+                maxLength={300}
+                value={configDraft.announcementBanner}
                 onChange={(e) =>
                   setConfigDraft({
                     ...configDraft,
-                    platformFeePercent: Number(e.target.value),
+                    announcementBanner: e.target.value,
                   })
                 }
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
+                placeholder="e.g. Q4 ICU Telemetry Challenge live — extra validator recognition active!"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
               />
             </div>
-            <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Validator Fee (%)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                value={configDraft.validatorFeePercent}
-                onChange={(e) =>
-                  setConfigDraft({
-                    ...configDraft,
-                    validatorFeePercent: Number(e.target.value),
-                  })
-                }
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
-              />
+
+            {configSavedNotice && (
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {configSavedNotice}
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="h-10 px-5 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 text-sm font-semibold cursor-pointer"
+              >
+                Save Configuration
+              </button>
             </div>
-            <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Minimum Bounty (₹)
-              </label>
-              <input
-                type="number"
-                min={100}
-                max={100000}
-                step={100}
-                value={configDraft.minBounty}
-                onChange={(e) =>
-                  setConfigDraft({
-                    ...configDraft,
-                    minBounty: Number(e.target.value),
-                  })
-                }
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-tabular text-sm"
-              />
+          </form>
+
+          {/* Payment Gateway Status & Activation Guide (Super Admin Only) */}
+          <section className="max-w-3xl rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Payment Gateway Status &amp; Activation Guide
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Manage gateway availability flags in Firestore. Public keys and secrets
+                are configured via Cloudflare Worker Variables &amp; Secrets.
+              </p>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Global Announcement Banner (leave empty to hide)
-            </label>
-            <input
-              type="text"
-              maxLength={300}
-              value={configDraft.announcementBanner}
-              onChange={(e) =>
-                setConfigDraft({
-                  ...configDraft,
-                  announcementBanner: e.target.value,
-                })
-              }
-              placeholder="e.g. Q4 ICU Telemetry Challenge live — extra validator bonus active!"
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-            />
-          </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Razorpay India */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      🇮🇳 Razorpay (India · ₹ INR)
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Current Mode:{' '}
+                      <span
+                        className={`font-semibold ${
+                          (configDraft.razorpayMode ?? 'test') === 'live'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-[#F4A724]'
+                        }`}
+                      >
+                        {(configDraft.razorpayMode ?? 'test') === 'live'
+                          ? 'Live Production'
+                          : 'Test Mode'}
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMode =
+                        (configDraft.razorpayMode ?? 'test') === 'live'
+                          ? 'test'
+                          : 'live';
+                      const nextConfig: PlatformConfig = {
+                        ...configDraft,
+                        razorpayMode: nextMode,
+                      };
+                      setConfigDraft(nextConfig);
+                      void onSavePlatformConfig(nextConfig);
+                    }}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                      (configDraft.razorpayMode ?? 'test') === 'live'
+                        ? 'border border-amber-500/40 text-amber-700 dark:text-[#F4A724]'
+                        : 'bg-[#10B981] text-white'
+                    }`}
+                  >
+                    {(configDraft.razorpayMode ?? 'test') === 'live'
+                      ? 'Switch to Test Mode'
+                      : 'Activate Live'}
+                  </button>
+                </div>
 
-          {configSavedNotice && (
-            <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              {configSavedNotice}
-            </p>
-          )}
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Steps to activate Live Razorpay:
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1">
+                    <li>Open razorpay.com/dashboard &amp; sign in</li>
+                    <li>Complete KYC → Business details → Bank account</li>
+                    <li>
+                      Submit legal links from the landing footer:
+                      <span className="block pl-4 text-[11px] text-slate-500 dark:text-slate-400">
+                        Privacy · Terms · Refund Policy on sunmedxcolab.com
+                      </span>
+                    </li>
+                    <li>Wait 2–3 business days for compliance approval</li>
+                    <li>
+                      Set <code className="font-mono text-[11px]">VITE_RAZORPAY_KEY_ID</code>{' '}
+                      (<code className="font-mono text-[11px]">rzp_live_...</code>) in
+                      Cloudflare Worker Variables &amp; deploy
+                    </li>
+                  </ol>
+                </div>
+              </div>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="h-10 px-5 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 text-sm font-semibold cursor-pointer"
-            >
-              Save Configuration
-            </button>
-          </div>
-        </form>
+              {/* Stripe International */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        🌍 Stripe (International · $ USD)
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Status:{' '}
+                        <span
+                          className={`font-semibold ${
+                            configDraft.stripeStatus === 'active'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-[#F4A724]'
+                          }`}
+                        >
+                          {configDraft.stripeStatus === 'active'
+                            ? 'Active'
+                            : 'Coming Soon'}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextStatus =
+                          configDraft.stripeStatus === 'active'
+                            ? 'coming_soon'
+                            : 'active';
+                        const nextConfig: PlatformConfig = {
+                          ...configDraft,
+                          stripeStatus: nextStatus,
+                        };
+                        setConfigDraft(nextConfig);
+                        void onSavePlatformConfig(nextConfig);
+                      }}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                        configDraft.stripeStatus === 'active'
+                          ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                          : 'bg-[#F4A724] hover:bg-[#e59816] text-slate-950'
+                      }`}
+                    >
+                      {configDraft.stripeStatus === 'active'
+                        ? 'Set Coming Soon'
+                        : 'Activate When Ready'}
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">
+                      International rollout checklist:
+                    </p>
+                    <ul className="list-disc list-inside space-y-1">
+                      <li>Complete Stripe Atlas / international merchant verification</li>
+                      <li>
+                        Add <code className="font-mono text-[11px]">VITE_STRIPE_PUBLISHABLE_KEY</code>{' '}
+                        to Cloudflare Worker Variables
+                      </li>
+                      <li>
+                        Add <code className="font-mono text-[11px]">STRIPE_SECRET_KEY</code> to
+                        Cloudflare Worker Secrets
+                      </li>
+                      <li>Flip status above to Active to enable USD checkout</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
 
       {/* Dispute Resolution Modal */}

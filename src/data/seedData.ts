@@ -49,6 +49,8 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
     'Clinical Workflow',
     'AI in Health',
   ],
+  razorpayMode: 'test',
+  stripeStatus: 'coming_soon',
 };
 
 export const DEFAULT_SUNMEDX_RESOURCES: LinkedResource[] = [
@@ -625,9 +627,9 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     id: 'notif-2',
     userId: 'demo-user',
     type: 'bounty_released',
-    title: 'Bounty released',
+    title: '⊕ Colab Awarded',
     message:
-      '₹4,500 bounty was released to your account for solving "Dialysis RO conductivity alarm tuning".',
+      '₹4,500 recognition was awarded to your account for solving "Dialysis RO conductivity alarm tuning".',
     timestamp: 'Yesterday',
     read: false,
     colabId: 'colab-ecg-drift',

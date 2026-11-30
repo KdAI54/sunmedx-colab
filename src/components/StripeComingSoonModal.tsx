@@ -114,7 +114,7 @@ export function StripeComingSoonModal({
                 <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                   ⊕ Colab
                 </span>{' '}
-                bounties (Cards · Apple Pay · Google Pay).
+                Recognition pools (Cards · Apple Pay · Google Pay).
               </p>
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1">

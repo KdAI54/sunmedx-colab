@@ -1,6 +1,6 @@
 {
   "name": "SunMedX Colab",
-  "description": "Where biomedical minds meet, solve clinical and device engineering challenges, and earn bounties.",
+  "description": "Where biomedical minds meet, solve clinical and device engineering challenges, and earn ⊕ Colab Recognition.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

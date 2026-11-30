@@ -1,3 +1,5 @@
+import { GoogleGenAI } from '@google/genai';
+
 interface AssetFetcher {
   fetch(input: Request | string): Promise<Response>;
 }
@@ -13,6 +15,9 @@ export interface WorkerEnv {
   FIREBASE_STORAGE_BUCKET?: string;
   FIREBASE_MESSAGING_SENDER_ID?: string;
   STRIPE_SECRET_KEY?: string;
+  GEMINI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+  OPENAI_API_KEY?: string;
 }
 
 export default {
@@ -48,6 +53,224 @@ export default {
           'Cache-Control': 'no-store',
         },
       });
+    }
+
+    if (url.pathname === '/api/ai-engines') {
+      return new Response(
+        JSON.stringify({
+          engines: {
+            gemini: Boolean(env.GEMINI_API_KEY),
+            claude: Boolean(env.ANTHROPIC_API_KEY),
+            gpt4o: Boolean(env.OPENAI_API_KEY),
+          },
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
+
+    if (url.pathname === '/api/ai-solve' && request.method === 'POST') {
+      const jsonHeaders = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      };
+      try {
+        const body = (await request.json()) as {
+          engine?: string;
+          systemPrompt?: string;
+          prompt?: string;
+          depth?: string;
+        };
+        const engine = body.engine || 'gemini';
+        const systemPrompt = String(body.systemPrompt || '');
+        const prompt = String(body.prompt || '').trim();
+        const maxTokens =
+          body.depth === 'quick'
+            ? 1024
+            : body.depth === 'deep'
+              ? 3600
+              : 2048;
+
+        if (!prompt) {
+          return new Response(
+            JSON.stringify({ ok: false, error: 'Prompt is required.' }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        if (engine === 'gemini') {
+          if (!env.GEMINI_API_KEY) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                missingKey: true,
+                error: 'GEMINI_API_KEY is not configured in Worker secrets.',
+              }),
+              { status: 501, headers: jsonHeaders }
+            );
+          }
+          const ai = new GoogleGenAI({
+            apiKey: env.GEMINI_API_KEY,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          });
+          const response = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: prompt,
+            config: {
+              systemInstruction: systemPrompt || undefined,
+              temperature: 0.65,
+              maxOutputTokens: maxTokens,
+            },
+          });
+          const text = response.text?.trim() || '';
+          if (!text) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: 'Gemini returned an empty response.',
+              }),
+              { status: 502, headers: jsonHeaders }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              engine: 'gemini',
+              model: 'gemini-4-hydrogen',
+              content: text,
+            }),
+            { headers: jsonHeaders }
+          );
+        }
+
+        if (engine === 'claude') {
+          if (!env.ANTHROPIC_API_KEY) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                missingKey: true,
+                error:
+                  'Claude Sonnet requires ANTHROPIC_API_KEY in Worker secrets. Select Gemini to run immediately, or configure ANTHROPIC_API_KEY.',
+              }),
+              { status: 501, headers: jsonHeaders }
+            );
+          }
+          const upstream = await fetch(
+            'https://api.anthropic.com/v1/messages',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': env.ANTHROPIC_API_KEY,
+                'anthropic-version': '2023-06-01',
+              },
+              body: JSON.stringify({
+                model: 'claude-sonnet-4-6',
+                max_tokens: maxTokens,
+                system: systemPrompt,
+                messages: [{ role: 'user', content: prompt }],
+              }),
+            }
+          );
+          const data = (await upstream.json()) as {
+            content?: Array<{ text?: string }>;
+            error?: { message?: string };
+          };
+          if (!upstream.ok) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: data.error?.message || 'Anthropic API request failed.',
+              }),
+              { status: upstream.status, headers: jsonHeaders }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              engine: 'claude',
+              model: 'claude-sonnet-4-6',
+              content: data.content?.[0]?.text?.trim() || '',
+            }),
+            { headers: jsonHeaders }
+          );
+        }
+
+        if (engine === 'gpt4o') {
+          if (!env.OPENAI_API_KEY) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                missingKey: true,
+                error:
+                  'GPT-4o requires OPENAI_API_KEY in Worker secrets. Select Gemini to run immediately, or configure OPENAI_API_KEY.',
+              }),
+              { status: 501, headers: jsonHeaders }
+            );
+          }
+          const upstream = await fetch(
+            'https://api.openai.com/v1/chat/completions',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+              },
+              body: JSON.stringify({
+                model: 'gpt-4o',
+                max_tokens: maxTokens,
+                temperature: 0.65,
+                messages: [
+                  ...(systemPrompt
+                    ? [{ role: 'system', content: systemPrompt }]
+                    : []),
+                  { role: 'user', content: prompt },
+                ],
+              }),
+            }
+          );
+          const data = (await upstream.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+            error?: { message?: string };
+          };
+          if (!upstream.ok) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: data.error?.message || 'OpenAI API request failed.',
+              }),
+              { status: upstream.status, headers: jsonHeaders }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              engine: 'gpt4o',
+              model: 'gpt-4o',
+              content: data.choices?.[0]?.message?.content?.trim() || '',
+            }),
+            { headers: jsonHeaders }
+          );
+        }
+
+        return new Response(
+          JSON.stringify({ ok: false, error: 'Unsupported AI engine.' }),
+          { status: 400, headers: jsonHeaders }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error:
+              err instanceof Error ? err.message : 'AI generation failed.',
+          }),
+          { status: 500, headers: jsonHeaders }
+        );
+      }
     }
 
     if (

@@ -170,13 +170,19 @@ service cloud.firestore {
       return data.keys().hasAll(['colabId', 'authorId', 'authorName', 'content', 'upvotes']) &&
         data.keys().hasOnly([
           'colabId', 'authorId', 'authorName', 'authorRole', 'content',
+          'isAI', 'aiEngine', 'aiEngineName', 'outputType', 'depth',
           'upvotes', 'upvoterIds', 'replyCount', 'createdAt'
         ]) &&
         data.colabId == colabId &&
         isValidId(data.authorId) &&
         isValidString(data.authorName, 2, 100) &&
         (!('authorRole' in data) || isValidString(data.authorRole, 0, 100)) &&
-        isValidString(data.content, 5, 2000) &&
+        isValidString(data.content, 5, 12000) &&
+        (!('isAI' in data) || data.isAI is bool) &&
+        (!('aiEngine' in data) || data.aiEngine in ['gemini', 'claude', 'gpt4o']) &&
+        (!('aiEngineName' in data) || isValidString(data.aiEngineName, 1, 80)) &&
+        (!('outputType' in data) || data.outputType in ['hypothesis', 'full_solution', 'checklist', 'protocol']) &&
+        (!('depth' in data) || data.depth in ['quick', 'standard', 'deep']) &&
         data.upvotes is number && data.upvotes >= 0 && data.upvotes <= 100000 &&
         (!('upvoterIds' in data) || (data.upvoterIds is list && data.upvoterIds.size() <= 500 && (data.upvoterIds.size() == 0 || data.upvoterIds[0] is string))) &&
         (!('replyCount' in data) || (data.replyCount is number && data.replyCount >= 0));
@@ -261,7 +267,7 @@ service cloud.firestore {
         ]) &&
         data.userId == userId &&
         data.type in [
-          'hypothesis_added', 'bounty_released', 'contributor_joined',
+          'hypothesis_added', 'ai_hypothesis', 'bounty_released', 'contributor_joined',
           'deliverable_submitted', 'colab_accepted', 'colab_rejected', 'payment_received'
         ] &&
         isValidString(data.title, 1, 140) &&
@@ -275,14 +281,17 @@ service cloud.firestore {
       return data.keys().hasAll(['maintenanceMode', 'platformFeePercent', 'validatorFeePercent', 'minBounty']) &&
         data.keys().hasOnly([
           'maintenanceMode', 'platformFeePercent', 'validatorFeePercent',
-          'minBounty', 'announcementBanner', 'featuredDomains', 'updatedAt'
+          'minBounty', 'announcementBanner', 'featuredDomains',
+          'razorpayMode', 'stripeStatus', 'updatedAt'
         ]) &&
         data.maintenanceMode is bool &&
         data.platformFeePercent is number && data.platformFeePercent >= 0 && data.platformFeePercent <= 50 &&
         data.validatorFeePercent is number && data.validatorFeePercent >= 0 && data.validatorFeePercent <= 50 &&
         data.minBounty is number && data.minBounty >= 100 && data.minBounty <= 100000 &&
         (!('announcementBanner' in data) || isValidString(data.announcementBanner, 0, 300)) &&
-        (!('featuredDomains' in data) || (data.featuredDomains is list && data.featuredDomains.size() <= 15 && (data.featuredDomains.size() == 0 || data.featuredDomains[0] is string)));
+        (!('featuredDomains' in data) || (data.featuredDomains is list && data.featuredDomains.size() <= 15 && (data.featuredDomains.size() == 0 || data.featuredDomains[0] is string))) &&
+        (!('razorpayMode' in data) || data.razorpayMode in ['test', 'live']) &&
+        (!('stripeStatus' in data) || data.stripeStatus in ['coming_soon', 'active']);
     }
 
     function isValidWaitlistEntry(data) {
@@ -417,7 +426,10 @@ service cloud.firestore {
             isSuperAdmin() ||
             (
               incoming().authorId == request.auth.uid &&
-              get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid
+              (
+                get(/databases/$(database)/documents/colabs/$(colabId)).data.ownerId != request.auth.uid ||
+                ('isAI' in incoming() && incoming().isAI == true)
+              )
             )
           );
         allow update: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn() &&

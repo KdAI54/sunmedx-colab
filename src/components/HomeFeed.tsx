@@ -120,11 +120,12 @@ export function HomeFeed({
               className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white"
               style={{ textWrap: 'balance' }}
             >
-              Start a Colab. Solve together. Earn bounties.
+              Start a Colab. Solve together. Earn ⊕ Recognition.
             </h2>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
-              Where biomedical minds meet, solve, and earn. Collaborate on clinical
-              equipment protocols, calibration RCA, and hospital workflows.
+              Where biomedical minds meet, solve, and earn ⊕ Colab Recognition.
+              Collaborate on clinical equipment protocols, calibration RCA, and
+              hospital workflows.
             </p>
           </div>
 
@@ -152,7 +153,7 @@ export function HomeFeed({
 
         <div className="mt-6 pt-5 border-t border-white/15 grid grid-cols-3 gap-4 sm:gap-8">
           <div>
-            <p className="text-xs text-slate-300">Active Bounty Pool</p>
+            <p className="text-xs text-slate-300">⊕ Colab Recognition Pool</p>
             <p className="mt-0.5 text-lg sm:text-xl font-mono-tabular font-bold text-[#F4A724]">
               {formatINR(metrics.activePool)}
             </p>

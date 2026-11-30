@@ -18,6 +18,9 @@ import {
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
 import type {
+  AIDepth,
+  AIEngineId,
+  AIOutputType,
   Colab,
   ColabDomain,
   ColabStatus,
@@ -510,6 +513,26 @@ export function listenToColabWorkspace(
           upvoterIds,
           replyCount: Number(d.replyCount ?? 0),
           upvotedByMe: upvoterIds.includes(currentUid),
+          isAI: Boolean(d.isAI ?? false),
+          aiEngine:
+            d.aiEngine === 'gemini' ||
+            d.aiEngine === 'claude' ||
+            d.aiEngine === 'gpt4o'
+              ? (d.aiEngine as AIEngineId)
+              : undefined,
+          aiEngineName:
+            typeof d.aiEngineName === 'string' ? d.aiEngineName : undefined,
+          outputType:
+            d.outputType === 'hypothesis' ||
+            d.outputType === 'full_solution' ||
+            d.outputType === 'checklist' ||
+            d.outputType === 'protocol'
+              ? (d.outputType as AIOutputType)
+              : undefined,
+          depth:
+            d.depth === 'quick' || d.depth === 'standard' || d.depth === 'deep'
+              ? (d.depth as AIDepth)
+              : undefined,
         };
       });
       callbacks.onHypotheses(items);
@@ -706,12 +729,62 @@ export async function addColabHypothesis(
       authorId: profile.uid,
       authorName: profile.name.slice(0, 100),
       authorRole: profile.title.slice(0, 100),
-      content: content.slice(0, 2000),
+      content: content.slice(0, 12000),
       upvotes: 1,
       upvoterIds: [profile.uid],
       replyCount: 0,
       createdAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function addAIHypothesis(params: {
+  colab: Colab;
+  profile: UserProfile;
+  content: string;
+  aiEngine: AIEngineId;
+  aiEngineName: string;
+  outputType: AIOutputType;
+  depth: AIDepth;
+}): Promise<void> {
+  const { colab, profile, content, aiEngine, aiEngineName, outputType, depth } =
+    params;
+  const hypId = `hyp_ai_${Date.now()}`;
+  const path = `colabs/${colab.id}/hypotheses/${hypId}`;
+  try {
+    await setDoc(doc(db, 'colabs', colab.id, 'hypotheses', hypId), {
+      colabId: colab.id,
+      authorId: profile.uid,
+      authorName: `SunMedX AI · ${aiEngineName}`.slice(0, 100),
+      authorRole: `AI Assistant · Requested by ${profile.name}`.slice(0, 100),
+      content: content.slice(0, 12000),
+      isAI: true,
+      aiEngine,
+      aiEngineName: aiEngineName.slice(0, 80),
+      outputType,
+      depth,
+      upvotes: 0,
+      upvoterIds: [],
+      replyCount: 0,
+      createdAt: serverTimestamp(),
+    });
+
+    if (colab.ownerId && !colab.ownerId.startsWith('seed_')) {
+      const notifId = `notif_ai_${Date.now()}`;
+      const outputLabel = outputType.replace('_', ' ');
+      await setDoc(doc(db, 'notifications', colab.ownerId, 'items', notifId), {
+        userId: colab.ownerId,
+        type: 'ai_hypothesis',
+        title: `✨ AI generated a ${outputLabel} for your Colab`,
+        message: `${aiEngineName} analyzed "${colab.title}".`,
+        colabId: colab.id,
+        targetTab: 'hypotheses',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -872,8 +945,8 @@ export async function acceptDeliverableAndReleaseBounty(
         {
           userId: deliverable.authorId,
           type: 'bounty_released',
-          title: 'Bounty released',
-          message: `₹${colab.bounty.toLocaleString('en-IN')} bounty released for "${colab.title}".`,
+          title: '⊕ Colab Awarded',
+          message: `₹${colab.bounty.toLocaleString('en-IN')} recognition awarded for "${colab.title}".`,
           colabId: colab.id,
           targetTab: 'deliverables',
           read: false,
@@ -1193,6 +1266,8 @@ export function listenToPlatformConfig(
         featuredDomains: Array.isArray(d.featuredDomains)
           ? (d.featuredDomains as string[])
           : DEFAULT_PLATFORM_CONFIG.featuredDomains,
+        razorpayMode: d.razorpayMode === 'live' ? 'live' : 'test',
+        stripeStatus: d.stripeStatus === 'active' ? 'active' : 'coming_soon',
       });
     },
     () => {

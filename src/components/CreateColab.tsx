@@ -176,7 +176,7 @@ export function CreateColab({
     const nextErrors: Record<string, string> = {};
     const minB = platformConfig.minBounty || 500;
     if (!bounty || Number.isNaN(parsedBounty) || parsedBounty < minB || parsedBounty > 100000) {
-      nextErrors.bounty = `Set a bounty between ${formatINR(minB)} and ₹1,00,000.`;
+      nextErrors.bounty = `Set a recognition amount between ${formatINR(minB)} and ₹1,00,000.`;
     }
     const minDate = futureDateIso(3);
     if (!deadlineDate || deadlineDate < minDate) {
@@ -258,6 +258,7 @@ export function CreateColab({
         amountUsd: Math.max(1, parsedBounty * usdRate),
         colabTitle: title.trim(),
         userId: profile.uid,
+        stripeStatus: platformConfig.stripeStatus,
         onComingSoon: () => {
           setShowStripeComingSoon(true);
         },
@@ -307,8 +308,8 @@ export function CreateColab({
 
   const stepsMeta = [
     { num: 1 as const, label: 'Problem Statement' },
-    { num: 2 as const, label: 'Bounty & Terms' },
-    { num: 3 as const, label: 'Review & Pay' },
+    { num: 2 as const, label: 'Recognition & Terms' },
+    { num: 3 as const, label: 'Review & Escrow' },
   ];
 
   return (
@@ -577,10 +578,10 @@ export function CreateColab({
           <div className="space-y-5 animate-fade-in">
             <div>
               <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                Step 2: Bounty &amp; Terms
+                Step 2: ⊕ Recognition &amp; Terms
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Configure escrow bounty, fee breakdown, submission deadline, and
+                Set Recognition amount, fee allocation, submission deadline, and
                 collaboration rules.
               </p>
             </div>
@@ -590,7 +591,7 @@ export function CreateColab({
                 htmlFor="colab-bounty"
                 className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
               >
-                Bounty Amount (₹)
+                Recognition Amount (₹)
               </label>
               <div className="relative">
                 <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono-tabular font-bold text-[#F4A724]">
@@ -676,7 +677,7 @@ export function CreateColab({
               </div>
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
                 <span className="text-emerald-700 dark:text-emerald-400">
-                  Contributor net payout (
+                  Contributor net recognition (
                   {100 -
                     platformConfig.platformFeePercent -
                     platformConfig.validatorFeePercent}
@@ -810,11 +811,11 @@ export function CreateColab({
           <div className="space-y-5 animate-fade-in">
             <div>
               <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                Step 3: Review &amp; Pay Escrow
+                Step 3: Review &amp; Escrow Recognition
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Verify details and deposit the bounty into Razorpay escrow to publish
-                live.
+                Verify details and escrow the ⊕ Recognition pool via Razorpay to
+                publish live.
               </p>
             </div>
 

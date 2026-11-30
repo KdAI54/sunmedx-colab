@@ -98,7 +98,7 @@ const LEGAL_COPY: Record<
   privacy: {
     title: 'Privacy Policy',
     body: [
-      'SunMedX Colab isolates personal identifiers (email addresses, payout UPI/bank details, and wallet balances) in owner-scoped Firestore subcollections inaccessible to other network members.',
+      'SunMedX Colab isolates personal identifiers (email addresses, recognition UPI/bank details, and wallet balances) in owner-scoped Firestore subcollections inaccessible to other network members.',
       'Clinical challenges and reference attachments must exclude patient-identifying information (PII/PHI) in compliance with hospital confidentiality and NDA terms.',
       'Waitlist emails submitted for international Stripe USD availability are used solely to notify you upon launch and are never sold or shared with third-party marketers.',
     ],
@@ -106,7 +106,7 @@ const LEGAL_COPY: Record<
   terms: {
     title: 'Terms of Collaboration',
     body: [
-      'Challenge Owners escrow the full ⊕ Colab recognition bounty prior to publishing. Escrowed funds remain locked until a submitted deliverable is reviewed and accepted.',
+      'Challenge Owners escrow the full ⊕ Colab Recognition pool prior to publishing. Escrowed funds remain locked until a submitted deliverable is reviewed and accepted.',
       'Upon acceptance, 83% of the recognition pool is allocated to the winning contributor, 5% to peer validation, and 12% to SunMedX Colab infrastructure.',
       'Contributors retain attribution for verified diagnostic hypotheses and engineering deliverables while granting the sponsoring institution operational usage rights per Colab NDA flags.',
     ],
@@ -115,7 +115,7 @@ const LEGAL_COPY: Record<
     title: 'Escrow & Refund Policy',
     body: [
       'If a published Colab receives zero valid deliverables before its deadline, the Challenge Owner may request an administrative escrow refund or deadline extension via krishnadigitalai@gmail.com.',
-      'Once a deliverable is formally accepted and bounty release is triggered, disbursements are final and logged in the immutable payment ledger.',
+      'Once a deliverable is formally accepted and ⊕ Colab Award is triggered, disbursements are final and logged in the immutable payment ledger.',
     ],
   },
   about: {

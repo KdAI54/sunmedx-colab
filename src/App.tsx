@@ -11,6 +11,9 @@ import {
 } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import type {
+  AIDepth,
+  AIEngineId,
+  AIOutputType,
   Colab,
   ColabDraft,
   ColabStatus,
@@ -40,6 +43,7 @@ import {
 import { auth, db, googleProvider, isFirebaseConfigured } from './lib/firebase';
 import {
   acceptDeliverableAndReleaseBounty,
+  addAIHypothesis,
   addColabHypothesis,
   addColabInsight,
   adminDeleteColab,
@@ -66,6 +70,7 @@ import {
   updateUserProfileInDb,
 } from './lib/db';
 import { handleFirestoreError, OperationType } from './lib/firestoreErrors';
+import { AI_ENGINES, solveColabWithAIRequest } from './lib/aiSolve';
 import { AppShell } from './components/AppShell';
 import { HomeFeed } from './components/HomeFeed';
 import { CreateColab, type NewColabPayload } from './components/CreateColab';
@@ -689,6 +694,36 @@ export default function App() {
     showToast('Hypothesis posted to workspace');
   };
 
+  const handleSolveWithAI = async (
+    colab: Colab,
+    params: {
+      engine: AIEngineId;
+      outputType: AIOutputType;
+      depth: AIDepth;
+      extraContext: string;
+    }
+  ) => {
+    if (!requireAuth()) return;
+    const result = await solveColabWithAIRequest({
+      colab,
+      engine: params.engine,
+      outputType: params.outputType,
+      depth: params.depth,
+      extraContext: params.extraContext,
+    });
+    await addAIHypothesis({
+      colab,
+      profile,
+      aiEngine: params.engine,
+      aiEngineName: AI_ENGINES[params.engine].name,
+      outputType: params.outputType,
+      depth: params.depth,
+      content: result.content,
+    });
+    setWorkspaceTab('hypotheses');
+    showToast(`✨ ${AI_ENGINES[params.engine].name} analysis posted!`);
+  };
+
   const handleToggleUpvote = async (colabId: string, hypothesisId: string) => {
     if (!requireAuth()) return;
     const target = workspaceHypotheses.find((h) => h.id === hypothesisId);
@@ -743,7 +778,7 @@ export default function App() {
     const deliverable = workspaceDeliverables.find((d) => d.id === deliverableId);
     if (!colab || !deliverable) return;
     await acceptDeliverableAndReleaseBounty(colab, deliverable);
-    showToast(`Bounty of ${formatINR(colab.bounty)} released!`);
+    showToast(`⊕ Colab of ${formatINR(colab.bounty)} awarded!`);
   };
 
   const handleRejectDeliverable = async (
@@ -859,7 +894,7 @@ export default function App() {
   const handleMarkPayoutCompleted = async (paymentId: string) => {
     if (!requireAuth()) return;
     await adminMarkPayoutCompleted(paymentId);
-    showToast('Payout marked as completed');
+    showToast('Recognition award marked as completed');
   };
 
   const handleSavePlatformConfig = async (next: PlatformConfig) => {
@@ -1013,7 +1048,7 @@ export default function App() {
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-300">
             SunMedX Colab is undergoing clinical infrastructure upgrades. Active
-            escrow bounties remain protected and workspaces will resume shortly.
+            escrow ⊕ Recognition pools remain protected and workspaces will resume shortly.
           </p>
         </div>
       ) : (
@@ -1052,6 +1087,8 @@ export default function App() {
               onShare={handleShareColab}
               onToggleJoin={handleToggleJoin}
               onAddHypothesis={handleAddHypothesis}
+              onSolveWithAI={handleSolveWithAI}
+              onRequireAuth={handleOpenSignIn}
               onToggleUpvote={handleToggleUpvote}
               onDeleteHypothesis={handleDeleteHypothesis}
               onAddInsight={handleAddInsight}

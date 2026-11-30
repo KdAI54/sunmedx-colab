@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FileText,
   Link2,
   Paperclip,
   Share2,
+  Sparkles,
   ThumbsUp,
   Trash2,
   UploadCloud,
@@ -16,6 +19,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AIDepth,
+  AIEngineId,
+  AIOutputType,
   Colab,
   InsightType,
   UserProfile,
@@ -27,11 +33,13 @@ import {
   fetchInrToUsdRate,
   formatUsdEquivalent,
 } from '../lib/payments';
+import { AI_ENGINES } from '../lib/aiSolve';
 import {
   AvatarCircle,
   EmptyStateIllustration,
   StatusIndicator,
 } from './BrandPrimitives';
+import { AISolveModal } from './AISolveModal';
 import { uploadDeliverableFile, validateUploadFile } from '../lib/storage';
 
 interface ColabWorkspaceProps {
@@ -44,6 +52,16 @@ interface ColabWorkspaceProps {
   onShare: (colab: Colab) => void;
   onToggleJoin: (colabId: string) => void;
   onAddHypothesis: (colabId: string, content: string) => Promise<void>;
+  onSolveWithAI: (
+    colab: Colab,
+    params: {
+      engine: AIEngineId;
+      outputType: AIOutputType;
+      depth: AIDepth;
+      extraContext: string;
+    }
+  ) => Promise<void>;
+  onRequireAuth: () => void;
   onToggleUpvote: (colabId: string, hypothesisId: string) => Promise<void>;
   onDeleteHypothesis: (colabId: string, hypothesisId: string) => Promise<void>;
   onAddInsight: (
@@ -65,6 +83,97 @@ interface ColabWorkspaceProps {
     deliverableId: string,
     reason: string
   ) => Promise<void>;
+}
+
+function renderInlineBold(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong
+          key={idx}
+          className="font-semibold text-slate-900 dark:text-white"
+        >
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function FormattedAIContent({ content }: { content: string }) {
+  const lines = content.split('\n');
+  return (
+    <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) {
+          return <div key={idx} className="h-1" />;
+        }
+        if (line.startsWith('### ')) {
+          return (
+            <h4
+              key={idx}
+              className="font-display text-sm font-bold text-slate-900 dark:text-white pt-2"
+            >
+              {renderInlineBold(line.slice(4))}
+            </h4>
+          );
+        }
+        if (line.startsWith('## ')) {
+          return (
+            <h3
+              key={idx}
+              className="font-display text-base font-bold text-slate-900 dark:text-white pt-2.5 border-b border-slate-200/70 dark:border-slate-800 pb-1"
+            >
+              {renderInlineBold(line.slice(3))}
+            </h3>
+          );
+        }
+        if (line.startsWith('- [ ] ') || line.startsWith('- [x] ')) {
+          const checked = line.startsWith('- [x] ');
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span
+                className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 text-[10px] ${
+                  checked
+                    ? 'border-emerald-500 bg-emerald-500 text-white'
+                    : 'border-slate-400 dark:border-slate-600'
+                }`}
+                aria-hidden="true"
+              >
+                {checked ? '✓' : ''}
+              </span>
+              <span>{renderInlineBold(line.slice(6))}</span>
+            </div>
+          );
+        }
+        if (line.startsWith('- ') || line.startsWith('* ')) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="text-[#06B6D4] font-bold mt-0.5">•</span>
+              <span>{renderInlineBold(line.slice(2))}</span>
+            </div>
+          );
+        }
+        if (/^\d+\.\s+/.test(line)) {
+          const match = line.match(/^(\d+\.)\s+(.*)$/);
+          if (match) {
+            return (
+              <div key={idx} className="flex items-start gap-2 pl-1">
+                <span className="font-mono-tabular text-xs font-bold text-slate-500 dark:text-slate-400 mt-0.5 shrink-0">
+                  {match[1]}
+                </span>
+                <span>{renderInlineBold(match[2])}</span>
+              </div>
+            );
+          }
+        }
+        return <p key={idx}>{renderInlineBold(line)}</p>;
+      })}
+    </div>
+  );
 }
 
 function useCountdown(deadlineDate: string) {
@@ -93,6 +202,8 @@ export function ColabWorkspace({
   onShare,
   onToggleJoin,
   onAddHypothesis,
+  onSolveWithAI,
+  onRequireAuth,
   onToggleUpvote,
   onDeleteHypothesis,
   onAddInsight,
@@ -107,6 +218,14 @@ export function ColabWorkspace({
   const [hypothesisSort, setHypothesisSort] = useState<'latest' | 'upvoted'>(
     'latest'
   );
+
+  const [showAISolveModal, setShowAISolveModal] = useState(false);
+  const [aiGeneratingMeta, setAiGeneratingMeta] = useState<{
+    engine: AIEngineId;
+    outputType: AIOutputType;
+  } | null>(null);
+  const [aiSolveError, setAiSolveError] = useState<string | null>(null);
+  const [copiedHypId, setCopiedHypId] = useState<string | null>(null);
 
   const [insightType, setInsightType] = useState<InsightType>('Protocol');
   const [insightInput, setInsightInput] = useState('');
@@ -142,8 +261,59 @@ export function ColabWorkspace({
     return copy;
   }, [colab.hypotheses, hypothesisSort]);
 
+  const aiHypotheses = useMemo(
+    () => sortedHypotheses.filter((h) => Boolean(h.isAI)),
+    [sortedHypotheses]
+  );
+
+  const humanHypotheses = useMemo(
+    () => sortedHypotheses.filter((h) => !h.isAI),
+    [sortedHypotheses]
+  );
+
   const canSelfSolve =
     !colab.isOwner || profile.role === 'superadmin';
+
+  const handleOpenAISolve = () => {
+    if (!isAuthenticated) {
+      onRequireAuth();
+      return;
+    }
+    setAiSolveError(null);
+    setShowAISolveModal(true);
+  };
+
+  const handleRunAISolve = async (params: {
+    engine: AIEngineId;
+    outputType: AIOutputType;
+    depth: AIDepth;
+    extraContext: string;
+  }) => {
+    setAiSolveError(null);
+    setAiGeneratingMeta({ engine: params.engine, outputType: params.outputType });
+    setShowAISolveModal(false);
+    onChangeTab('hypotheses');
+    try {
+      await onSolveWithAI(colab, params);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'AI generation failed.';
+      setAiSolveError(msg);
+      setShowAISolveModal(true);
+    } finally {
+      setAiGeneratingMeta(null);
+    }
+  };
+
+  const handleCopyHypothesis = async (hypId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedHypId(hypId);
+      window.setTimeout(() => setCopiedHypId(null), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   const handlePostHypothesis = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,7 +409,7 @@ export function ColabWorkspace({
 
   return (
     <div className="space-y-6 animate-fade-in relative">
-      {/* Confetti overlay on bounty release */}
+      {/* Confetti overlay on ⊕ Colab award */}
       {showConfetti && (
         <div
           aria-hidden="true"
@@ -271,7 +441,16 @@ export function ColabWorkspace({
           <span>Explore Colabs</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenAISolve}
+            className="h-10 px-3.5 rounded-lg border border-[#06B6D4]/60 bg-[#06B6D4]/10 hover:bg-[#06B6D4] text-[#0891B2] dark:text-[#06B6D4] hover:text-slate-950 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Solve with AI</span>
+          </button>
+
           <button
             type="button"
             onClick={() => onShare(colab)}
@@ -463,15 +642,16 @@ export function ColabWorkspace({
 
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-4">
               <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Escrow &amp; Countdown
+                ⊕ Colab Status &amp; Countdown
               </h3>
               <div className="space-y-3">
                 <div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Escrowed Bounty
+                    Escrowed Recognition
                   </p>
-                  <p className="text-2xl font-mono-tabular font-bold text-[#F4A724] mt-0.5">
-                    {formatINR(colab.bounty)}
+                  <p className="text-2xl font-mono-tabular font-bold text-[#F4A724] mt-0.5 flex items-center gap-1.5">
+                    <span className="text-[#10B981]">⊕</span>
+                    <span>{formatINR(colab.bounty)}</span>
                   </p>
                 </div>
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
@@ -484,10 +664,14 @@ export function ColabWorkspace({
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 dark:text-slate-400">
-                    Escrow State
+                    Recognition State
                   </span>
                   <span className="font-semibold text-emerald-700 dark:text-emerald-400 capitalize">
-                    {colab.bountyStatus}
+                    {colab.bountyStatus === 'released'
+                      ? '⊕ Colab Awarded'
+                      : colab.bountyStatus === 'escrowed'
+                      ? 'Recognition escrowed'
+                      : colab.bountyStatus}
                   </span>
                 </div>
               </div>
@@ -499,6 +683,32 @@ export function ColabWorkspace({
       {/* Tab 2: Hypotheses */}
       {activeTab === 'hypotheses' && (
         <div className="space-y-5 animate-fade-in">
+          {/* Always-visible subtle AI Solve prompt card */}
+          <div className="rounded-xl border border-[#06B6D4]/45 bg-[#06B6D4]/[0.04] dark:bg-[#06B6D4]/[0.07] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-[#06B6D4]/15 text-[#0891B2] dark:text-[#06B6D4] flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  Generate AI Hypothesis, Checklist, or Protocol
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Run biomedical reasoning with Gemini, Claude Sonnet, or GPT-4o
+                  using NABH, IEC, and ISO standards.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenAISolve}
+              className="h-9 px-4 rounded-lg border border-[#06B6D4] text-[#0891B2] dark:text-[#06B6D4] hover:bg-[#06B6D4] hover:text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Generate AI Hypothesis</span>
+            </button>
+          </div>
+
           <form
             onSubmit={(e) => void handlePostHypothesis(e)}
             className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-3"
@@ -512,7 +722,7 @@ export function ColabWorkspace({
               </label>
               {!canSelfSolve && (
                 <span className="text-xs text-amber-600 dark:text-amber-400">
-                  Owner review mode (anti-self-solving enabled)
+                  Owner review mode (use Solve with AI above)
                 </span>
               )}
             </div>
@@ -528,7 +738,7 @@ export function ColabWorkspace({
                 }}
                 placeholder={
                   !isAuthenticated
-                    ? 'Sign in with Google to post hypotheses...'
+                    ? 'Sign in to post hypotheses...'
                     : !canSelfSolve
                     ? 'Colab owners review contributor hypotheses below...'
                     : 'Share your diagnostic hypothesis...'
@@ -549,6 +759,32 @@ export function ColabWorkspace({
               </p>
             )}
           </form>
+
+          {/* AI Generating State Card */}
+          {aiGeneratingMeta && (
+            <div
+              role="status"
+              className="rounded-xl border border-[#06B6D4]/60 bg-[#06B6D4]/[0.06] p-6 text-center space-y-2.5 animate-fade-in"
+            >
+              <div className="flex items-center justify-center gap-1.5">
+                {[0, 1, 2].map((dot) => (
+                  <span
+                    key={dot}
+                    style={{ animationDelay: `${dot * 200}ms` }}
+                    className="w-2.5 h-2.5 rounded-full bg-[#06B6D4] animate-pulse"
+                  />
+                ))}
+              </div>
+              <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                ✨ {AI_ENGINES[aiGeneratingMeta.engine].name} is analyzing your
+                Colab...
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Generating {aiGeneratingMeta.outputType.replace('_', ' ')} based
+                on biomedical context
+              </p>
+            </div>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -580,75 +816,221 @@ export function ColabWorkspace({
             </div>
           </div>
 
-          {sortedHypotheses.length === 0 ? (
+          {sortedHypotheses.length === 0 && !aiGeneratingMeta ? (
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-8 text-center flex flex-col items-center gap-3">
               <EmptyStateIllustration className="w-28 h-24" />
               <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
-                No hypotheses yet. Share your approach!
+                No hypotheses yet — be first, or let AI start the thinking ✨
               </p>
+              <button
+                type="button"
+                onClick={handleOpenAISolve}
+                className="h-9 px-4 rounded-lg border border-[#06B6D4] text-[#0891B2] dark:text-[#06B6D4] hover:bg-[#06B6D4] hover:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Solve with AI</span>
+              </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              {sortedHypotheses.map((hyp) => {
-                const canDelete =
-                  hyp.authorId === profile.uid || profile.role === 'superadmin';
-                return (
-                  <article
-                    key={hyp.id}
-                    className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <AvatarCircle
-                          name={hyp.authorName}
-                          size="sm"
-                          variant="amber"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {hyp.authorName}
-                          </p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {hyp.authorRole} · {hyp.timestamp}
-                          </p>
-                        </div>
-                      </div>
+            <div className="space-y-5">
+              {aiHypotheses.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0891B2] dark:text-[#06B6D4]">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>✨ AI Analysis</span>
+                    <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                  </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {canDelete && (
+                  {aiHypotheses.map((hyp) => {
+                    const engineDef = hyp.aiEngine
+                      ? AI_ENGINES[hyp.aiEngine]
+                      : undefined;
+                    const color = engineDef?.color ?? '#06B6D4';
+                    const canDelete =
+                      hyp.authorId === profile.uid ||
+                      profile.role === 'superadmin';
+                    const outputLabel = (
+                      hyp.outputType ?? 'hypothesis'
+                    ).replace('_', ' ');
+
+                    return (
+                      <article
+                        key={hyp.id}
+                        style={{
+                          borderColor: `${color}55`,
+                          backgroundColor: `${color}0D`,
+                        }}
+                        className="rounded-xl border shadow-xs p-5 space-y-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              style={{ backgroundColor: color }}
+                              className="w-9 h-9 rounded-full text-white flex items-center justify-center text-sm shrink-0 shadow-xs"
+                              aria-hidden="true"
+                            >
+                              ✨
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                  {hyp.authorName}
+                                </p>
+                                <span
+                                  style={{
+                                    color,
+                                    backgroundColor: `${color}1A`,
+                                    borderColor: `${color}45`,
+                                  }}
+                                  className="px-2 py-0.5 rounded-md border text-[11px] font-semibold capitalize"
+                                >
+                                  AI Generated · {outputLabel}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {hyp.authorRole} · {hyp.timestamp}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onDeleteHypothesis(colab.id, hyp.id)
+                                }
+                                aria-label="Delete AI hypothesis"
+                                className="p-2 text-slate-400 hover:text-[#EF4444] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onToggleUpvote(colab.id, hyp.id)
+                              }
+                              aria-pressed={Boolean(hyp.upvotedByMe)}
+                              className={`h-9 px-3 rounded-lg border text-xs font-mono-tabular font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                hyp.upvotedByMe
+                                  ? 'border-[#06B6D4] bg-[#06B6D4]/15 text-[#0891B2] dark:text-[#06B6D4]'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                              <span>{hyp.upvotes}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <FormattedAIContent content={hyp.content} />
+
+                        <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-amber-700 dark:text-amber-400 font-medium">
+                            ⚠️ AI-generated · Verify before clinical use
+                          </span>
                           <button
                             type="button"
                             onClick={() =>
-                              void onDeleteHypothesis(colab.id, hyp.id)
+                              void handleCopyHypothesis(hyp.id, hyp.content)
                             }
-                            aria-label="Delete hypothesis"
-                            className="p-2 text-slate-400 hover:text-[#EF4444] cursor-pointer"
+                            className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {copiedHypId === hyp.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void onToggleUpvote(colab.id, hyp.id)}
-                          aria-pressed={Boolean(hyp.upvotedByMe)}
-                          className={`h-9 px-3 rounded-lg border text-xs font-mono-tabular font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                            hyp.upvotedByMe
-                              ? 'border-[#06B6D4] bg-[#06B6D4]/15 text-[#0891B2] dark:text-[#06B6D4]'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <ThumbsUp className="w-3.5 h-3.5" />
-                          <span>{hyp.upvotes}</span>
-                        </button>
-                      </div>
-                    </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
 
-                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {hyp.content}
-                    </p>
-                  </article>
-                );
-              })}
+              {humanHypotheses.length > 0 && (
+                <div className="space-y-3">
+                  {aiHypotheses.length > 0 && (
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 pt-1">
+                      <Users className="w-3.5 h-3.5" />
+                      <span>👥 Community Hypotheses</span>
+                      <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                    </div>
+                  )}
+
+                  {humanHypotheses.map((hyp) => {
+                    const canDelete =
+                      hyp.authorId === profile.uid ||
+                      profile.role === 'superadmin';
+                    return (
+                      <article
+                        key={hyp.id}
+                        className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <AvatarCircle
+                              name={hyp.authorName}
+                              size="sm"
+                              variant="amber"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                {hyp.authorName}
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {hyp.authorRole} · {hyp.timestamp}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onDeleteHypothesis(colab.id, hyp.id)
+                                }
+                                aria-label="Delete hypothesis"
+                                className="p-2 text-slate-400 hover:text-[#EF4444] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onToggleUpvote(colab.id, hyp.id)
+                              }
+                              aria-pressed={Boolean(hyp.upvotedByMe)}
+                              className={`h-9 px-3 rounded-lg border text-xs font-mono-tabular font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                hyp.upvotedByMe
+                                  ? 'border-[#06B6D4] bg-[#06B6D4]/15 text-[#0891B2] dark:text-[#06B6D4]'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                              <span>{hyp.upvotes}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {hyp.content}
+                        </p>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -929,7 +1311,7 @@ export function ColabWorkspace({
                         )}
                         <span>
                           {isAccepted
-                            ? `Accepted · ${formatINR(colab.bounty)} Released`
+                            ? `Accepted · ⊕ ${formatINR(colab.bounty)} Awarded`
                             : isRejected
                             ? 'Revision Requested'
                             : 'Pending Review'}
@@ -992,7 +1374,7 @@ export function ColabWorkspace({
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             <span>
-                              Accept &amp; Release Bounty {formatINR(colab.bounty)}
+                              Accept &amp; Award ⊕ Colab {formatINR(colab.bounty)}
                             </span>
                           </button>
                         </div>
@@ -1047,6 +1429,16 @@ export function ColabWorkspace({
           </div>
         </div>
       )}
+      {/* AI Engine Selector Modal */}
+      <AISolveModal
+        isOpen={showAISolveModal}
+        colab={colab}
+        isGenerating={Boolean(aiGeneratingMeta)}
+        error={aiSolveError}
+        onClose={() => setShowAISolveModal(false)}
+        onClearError={() => setAiSolveError(null)}
+        onGenerate={handleRunAISolve}
+      />
     </div>
   );
 }

@@ -263,7 +263,26 @@
         "content": {
           "type": "string",
           "minLength": 5,
-          "maxLength": 2000
+          "maxLength": 12000
+        },
+        "isAI": {
+          "type": "boolean"
+        },
+        "aiEngine": {
+          "type": "string",
+          "enum": ["gemini", "claude", "gpt4o"]
+        },
+        "aiEngineName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "outputType": {
+          "type": "string",
+          "enum": ["hypothesis", "full_solution", "checklist", "protocol"]
+        },
+        "depth": {
+          "type": "string",
+          "enum": ["quick", "standard", "deep"]
         },
         "upvotes": {
           "type": "number"
@@ -502,6 +521,7 @@
           "type": "string",
           "enum": [
             "hypothesis_added",
+            "ai_hypothesis",
             "bounty_released",
             "contributor_joined",
             "deliverable_submitted",
@@ -559,6 +579,14 @@
         },
         "featuredDomains": {
           "type": "array"
+        },
+        "razorpayMode": {
+          "type": "string",
+          "enum": ["test", "live"]
+        },
+        "stripeStatus": {
+          "type": "string",
+          "enum": ["coming_soon", "active"]
         }
       },
       "required": ["maintenanceMode", "platformFeePercent", "validatorFeePercent", "minBounty"]
