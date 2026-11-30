@@ -23,6 +23,11 @@ import type {
 } from '../types/colab';
 import { formatINR } from '../data/seedData';
 import {
+  FALLBACK_INR_TO_USD,
+  fetchInrToUsdRate,
+  formatUsdEquivalent,
+} from '../lib/payments';
+import {
   AvatarCircle,
   EmptyStateIllustration,
   StatusIndicator,
@@ -117,6 +122,17 @@ export function ColabWorkspace({
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [showConfetti, setShowConfetti] = useState(false);
+  const [usdRate, setUsdRate] = useState<number>(FALLBACK_INR_TO_USD);
+
+  useEffect(() => {
+    let active = true;
+    void fetchInrToUsdRate().then((rate) => {
+      if (active) setUsdRate(rate);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const sortedHypotheses = useMemo(() => {
     const copy = [...colab.hypotheses];
@@ -301,9 +317,15 @@ export function ColabWorkspace({
             </span>
           </div>
 
-          <span className="px-3 py-1 rounded-md bg-[#FEF3C7] dark:bg-amber-950/60 text-[#92400E] dark:text-[#F4A724] text-base sm:text-lg font-mono-tabular font-bold">
-            {formatINR(colab.bounty)}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="px-3 py-1 rounded-md bg-[#FEF3C7] dark:bg-amber-950/60 text-[#92400E] dark:text-[#F4A724] text-base sm:text-lg font-mono-tabular font-bold inline-flex items-center gap-1.5">
+              <span className="text-emerald-600 dark:text-emerald-400">⊕</span>
+              {formatINR(colab.bounty)}
+            </span>
+            <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+              ~{formatUsdEquivalent(colab.bounty, usdRate)}
+            </span>
+          </div>
         </div>
 
         <h2

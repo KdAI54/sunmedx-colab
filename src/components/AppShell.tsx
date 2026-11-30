@@ -35,6 +35,7 @@ interface AppShellProps {
   isOffline: boolean;
   platformConfig: PlatformConfig;
   screenTitle: string;
+  onBackToLanding?: () => void;
   children: React.ReactNode;
 }
 
@@ -51,6 +52,7 @@ export function AppShell({
   isOffline,
   platformConfig,
   screenTitle,
+  onBackToLanding,
   children,
 }: AppShellProps) {
   const canViewAdmin = isAuthenticated && hasPermission(profile.role, 'VIEW_ADMIN');
@@ -261,6 +263,15 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {!isAuthenticated && onBackToLanding && (
+              <button
+                type="button"
+                onClick={onBackToLanding}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Overview
+              </button>
+            )}
             {!isAuthenticated && (
               <button
                 type="button"

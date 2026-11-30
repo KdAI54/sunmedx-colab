@@ -60,6 +60,7 @@ import {
   rejectColabDeliverable,
   saveOrganizationAndResources,
   seedInitialFirestoreData,
+  setPendingSignupMeta,
   submitColabDeliverable,
   toggleHypothesisUpvote,
   updateUserProfileInDb,
@@ -74,6 +75,7 @@ import { ProfileScreen } from './components/ProfileScreen';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SetupWizard } from './components/SetupWizard';
 import { AuthModal } from './components/AuthModal';
+import { LandingPage } from './components/LandingPage';
 
 const STORAGE_KEYS = {
   darkMode: 'sunmedx_dark_mode',
@@ -153,6 +155,7 @@ export default function App() {
   const [isFeedLoading, setIsFeedLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [showGuestExplorer, setShowGuestExplorer] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<string | null>(null);
@@ -496,7 +499,8 @@ export default function App() {
   const handleEmailSignUp = async (
     name: string,
     email: string,
-    password: string
+    password: string,
+    title?: string
   ) => {
     if (!isFirebaseConfigured || !auth) {
       setAuthError(
@@ -507,14 +511,23 @@ export default function App() {
     setAuthBusy(true);
     setAuthError(null);
     setAuthInfo(null);
+    setPendingSignupMeta({ name, title });
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       await updateProfile(cred.user, { displayName: name });
       try {
-        await updateUserProfileInDb(cred.user.uid, { name }, false);
-        setProfile((prev) => (prev.uid === cred.user.uid ? { ...prev, name } : prev));
+        await updateUserProfileInDb(
+          cred.user.uid,
+          { name, ...(title ? { title } : {}) },
+          false
+        );
+        setProfile((prev) =>
+          prev.uid === cred.user.uid
+            ? { ...prev, name, ...(title ? { title } : {}) }
+            : prev
+        );
       } catch {
-        // ensureUserProfile may still be creating the initial document
+        // ensureUserProfile will persist pendingSignupMeta on initial doc creation
       }
       try {
         await sendEmailVerification(cred.user);
@@ -524,6 +537,7 @@ export default function App() {
       setIsAuthModalOpen(false);
       showToast('Account created! Verification email sent.', 5000);
     } catch (error: unknown) {
+      setPendingSignupMeta(null);
       const mapped = mapAuthError(error);
       if (mapped) {
         console.error('Email sign-up error:', error);
@@ -559,6 +573,7 @@ export default function App() {
     if (!auth) return;
     try {
       await signOut(auth);
+      setShowGuestExplorer(false);
       setScreen('home');
       showToast('Signed out');
     } catch {
@@ -932,6 +947,49 @@ export default function App() {
       ? 'Admin Console'
       : 'SunMedX Setup Wizard';
 
+  if (!isAuthenticated && !showGuestExplorer) {
+    return (
+      <>
+        <LandingPage
+          colabs={enrichedColabs}
+          isDark={isDark}
+          onToggleDark={() => setIsDark((d) => !d)}
+          isFirebaseConfigured={isFirebaseConfigured}
+          authBusy={authBusy}
+          authError={authError}
+          authInfo={authInfo}
+          onClearAuthFeedback={() => {
+            setAuthError(null);
+            setAuthInfo(null);
+          }}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onResetPassword={handleResetPassword}
+          onExploreColabs={() => {
+            setShowGuestExplorer(true);
+            setScreen('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenColab={(id) => {
+            setShowGuestExplorer(true);
+            handleOpenColab(id, 'problem');
+          }}
+          onToast={(msg) => showToast(msg)}
+        />
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-lg bg-[#0F172A] dark:bg-white text-white dark:text-[#0F172A] text-sm font-semibold shadow-lg animate-fade-in"
+          >
+            {toastMessage}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <AppShell
       activeScreen={screen}
@@ -946,6 +1004,7 @@ export default function App() {
       isOffline={isOffline}
       platformConfig={platformConfig}
       screenTitle={screenTitle}
+      onBackToLanding={!isAuthenticated ? () => setShowGuestExplorer(false) : undefined}
     >
       {platformConfig.maintenanceMode && profile.role !== 'superadmin' ? (
         <div className="max-w-xl mx-auto my-12 rounded-xl bg-white dark:bg-[#111827] border border-amber-300 dark:border-amber-700/60 p-8 text-center space-y-3 shadow-sm">

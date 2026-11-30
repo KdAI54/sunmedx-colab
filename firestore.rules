@@ -38,7 +38,8 @@ service cloud.firestore {
     }
 
     function isSuperAdminToken() {
-      return isVerifiedUser() && request.auth.token.email == 'gml87518@gmail.com';
+      return isVerifiedUser() &&
+        request.auth.token.email in ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
     }
 
     function isSuperAdmin() {
@@ -282,6 +283,15 @@ service cloud.firestore {
         data.minBounty is number && data.minBounty >= 100 && data.minBounty <= 100000 &&
         (!('announcementBanner' in data) || isValidString(data.announcementBanner, 0, 300)) &&
         (!('featuredDomains' in data) || (data.featuredDomains is list && data.featuredDomains.size() <= 15 && (data.featuredDomains.size() == 0 || data.featuredDomains[0] is string)));
+    }
+
+    function isValidWaitlistEntry(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'region', 'source', 'createdAt']) &&
+        isValidString(data.email, 5, 160) &&
+        data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        (!('region' in data) || data.region in ['international', 'india']) &&
+        (!('source' in data) || data.source in ['landing', 'create_colab', 'modal']);
     }
 
     // ==================== COLLECTION RULES ====================
@@ -580,6 +590,15 @@ service cloud.firestore {
         isValidPlatformConfig(incoming()) &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(docId) && isSuperAdmin();
+    }
+
+    // International Stripe Payment Waitlist
+    match /international_waitlist/{entryId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(entryId) &&
+        isValidWaitlistEntry(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isSuperAdmin();
     }
   }
 }

@@ -562,6 +562,31 @@
         }
       },
       "required": ["maintenanceMode", "platformFeePercent", "validatorFeePercent", "minBounty"]
+    },
+    "InternationalWaitlistEntry": {
+      "title": "InternationalWaitlistEntry",
+      "description": "Email waitlist signup for upcoming Stripe international USD/EUR/GBP payments.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "enum": ["international", "india"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["landing", "create_colab", "modal"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
     }
   },
   "firestore": {
@@ -604,6 +629,10 @@
     "/platform_config/{docId}": {
       "schema": { "$ref": "#/entities/PlatformConfig" },
       "description": "Platform fee percentages, maintenance mode, and banner config."
+    },
+    "/international_waitlist/{entryId}": {
+      "schema": { "$ref": "#/entities/InternationalWaitlistEntry" },
+      "description": "International Stripe USD payment waitlist signups."
     }
   }
 }

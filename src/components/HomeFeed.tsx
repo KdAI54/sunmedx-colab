@@ -12,6 +12,11 @@ import {
 import type { Colab, FeedFilter } from '../types/colab';
 import { formatINR } from '../data/seedData';
 import {
+  FALLBACK_INR_TO_USD,
+  fetchInrToUsdRate,
+  formatUsdEquivalent,
+} from '../lib/payments';
+import {
   AvatarCircle,
   EmptyStateIllustration,
   StatusIndicator,
@@ -41,6 +46,17 @@ export function HomeFeed({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [usdRate, setUsdRate] = useState<number>(FALLBACK_INR_TO_USD);
+
+  useEffect(() => {
+    let active = true;
+    void fetchInrToUsdRate().then((rate) => {
+      if (active) setUsdRate(rate);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 300ms debounced search
   useEffect(() => {
@@ -337,9 +353,15 @@ export function HomeFeed({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-1">
-                    <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] dark:bg-amber-950/60 text-[#92400E] dark:text-[#F4A724] font-mono-tabular font-bold text-sm">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pt-1">
+                    <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] dark:bg-amber-950/60 text-[#92400E] dark:text-[#F4A724] font-mono-tabular font-bold text-sm inline-flex items-center gap-1">
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        ⊕
+                      </span>
                       {formatINR(colab.bounty)}
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                      ~{formatUsdEquivalent(colab.bounty, usdRate)}
                     </span>
                     <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
                       ·

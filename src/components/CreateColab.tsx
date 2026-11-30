@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Bookmark,
   ShieldCheck,
   CreditCard,
+  Globe2,
 } from 'lucide-react';
 import type {
   ColabDomain,
@@ -16,8 +17,18 @@ import type {
   UserProfile,
 } from '../types/colab';
 import { formatINR, futureDateIso } from '../data/seedData';
-import { calculateFees, launchRazorpayCheckout } from '../lib/payments';
+import {
+  calculateFees,
+  detectUserRegion,
+  FALLBACK_INR_TO_USD,
+  fetchInrToUsdRate,
+  formatUsdEquivalent,
+  initiateStripePayment,
+  launchRazorpayCheckout,
+  type PaymentRegion,
+} from '../lib/payments';
 import { formatFileSize } from '../lib/storage';
+import { StripeComingSoonModal } from './StripeComingSoonModal';
 
 const DOMAINS: ColabDomain[] = [
   'Biomedical Maintenance',
@@ -100,6 +111,22 @@ export function CreateColab({
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [isPaying, setIsPaying] = useState(false);
   const [showTestEscrowModal, setShowTestEscrowModal] = useState(false);
+  const [showStripeComingSoon, setShowStripeComingSoon] = useState(false);
+  const [paymentRegion, setPaymentRegion] = useState<PaymentRegion>('india');
+  const [usdRate, setUsdRate] = useState<number>(FALLBACK_INR_TO_USD);
+
+  useEffect(() => {
+    let active = true;
+    void detectUserRegion().then((reg) => {
+      if (active) setPaymentRegion(reg);
+    });
+    void fetchInrToUsdRate().then((rate) => {
+      if (active) setUsdRate(rate);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const parsedBounty = Number(bounty) || 0;
   const fees = useMemo(
@@ -223,6 +250,24 @@ export function CreateColab({
     }
     if (!validateStep2()) {
       setStep(2);
+      return;
+    }
+
+    if (paymentRegion === 'international') {
+      await initiateStripePayment({
+        amountUsd: Math.max(1, parsedBounty * usdRate),
+        colabTitle: title.trim(),
+        userId: profile.uid,
+        onComingSoon: () => {
+          setShowStripeComingSoon(true);
+        },
+        onSuccess: (intentRef) => {
+          void completePublish(intentRef);
+        },
+        onFailure: (msg) => {
+          setErrors({ publish: msg });
+        },
+      });
       return;
     }
 
@@ -604,10 +649,13 @@ export function CreateColab({
               </p>
               <div className="flex items-center justify-between">
                 <span className="text-slate-700 dark:text-slate-300">
-                  You deposit into escrow
+                  You deposit into escrow (⊕ Colab)
                 </span>
                 <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">
-                  {formatINR(fees.gross)}
+                  {formatINR(fees.gross)}{' '}
+                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                    (~{formatUsdEquivalent(fees.gross, usdRate)})
+                  </span>
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -802,7 +850,10 @@ export function CreateColab({
                 </dt>
                 <dd className="sm:col-span-2 text-sm flex flex-wrap items-center gap-3">
                   <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#92400E] font-mono-tabular font-bold">
-                    {formatINR(fees.gross)}
+                    ⊕ {formatINR(fees.gross)}
+                  </span>
+                  <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+                    (~{formatUsdEquivalent(fees.gross, usdRate)})
                   </span>
                   <span className="text-xs text-slate-600 dark:text-slate-400">
                     Contributor earns {formatINR(fees.contributorPayout)} · Due{' '}
@@ -829,6 +880,60 @@ export function CreateColab({
                 </dd>
               </div>
             </dl>
+
+            {/* Dual Gateway Selector */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Payment Gateway
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPaymentRegion('india')}
+                  className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    paymentRegion === 'india'
+                      ? 'border-[#06B6D4] bg-cyan-50/60 dark:bg-cyan-950/30'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">
+                      Razorpay (India)
+                    </span>
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      Active · ₹ INR
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    UPI · Cards · Net Banking · Wallets
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentRegion('international')}
+                  className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    paymentRegion === 'international'
+                      ? 'border-[#F4A724] bg-amber-50/60 dark:bg-amber-950/30'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                      <Globe2 className="w-4 h-4 text-[#F4A724]" />
+                      Stripe (International)
+                    </span>
+                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                      Coming Soon · $ USD
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Cards · Apple Pay · Google Pay (~
+                    {formatUsdEquivalent(fees.gross, usdRate)})
+                  </p>
+                </button>
+              </div>
+            </div>
 
             {errors.publish && (
               <p className="text-[13px] text-[#EF4444] font-medium">
@@ -965,6 +1070,15 @@ export function CreateColab({
           </div>
         </div>
       )}
+
+      {/* International Stripe Coming Soon Modal */}
+      <StripeComingSoonModal
+        isOpen={showStripeComingSoon}
+        defaultEmail={profile.email}
+        region={paymentRegion}
+        source="create_colab"
+        onClose={() => setShowStripeComingSoon(false)}
+      />
     </div>
   );
 }

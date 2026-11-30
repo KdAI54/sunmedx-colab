@@ -42,8 +42,14 @@ import {
 } from '../data/seedData';
 import { calculateFees } from './payments';
 
-const SUPERADMIN_EMAIL = 'gml87518@gmail.com';
-const ORGADMIN_EMAILS = ['krishnadigitalai@gmail.com'];
+const SUPERADMIN_EMAILS = ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
+const ORGADMIN_EMAILS: string[] = [];
+
+let pendingSignupMeta: { name?: string; title?: string } | null = null;
+
+export function setPendingSignupMeta(meta: { name?: string; title?: string } | null): void {
+  pendingSignupMeta = meta;
+}
 
 function formatTimestamp(val: unknown): string {
   if (!val) return 'Just now';
@@ -69,7 +75,7 @@ export async function ensureUserProfile(
     const privSnap = await getDoc(privateRef);
     const emailLower = fbUser.email?.toLowerCase() ?? '';
     const isBootstrappedAdmin =
-      emailLower === SUPERADMIN_EMAIL && fbUser.emailVerified;
+      SUPERADMIN_EMAILS.includes(emailLower) && fbUser.emailVerified;
     const isBootstrappedOrgAdmin = ORGADMIN_EMAILS.includes(emailLower);
 
     if (!snap.exists()) {
@@ -78,7 +84,10 @@ export async function ensureUserProfile(
         : isBootstrappedOrgAdmin
         ? 'orgadmin'
         : 'contributor';
+      const signupMeta = pendingSignupMeta;
+      pendingSignupMeta = null;
       const rawName =
+        signupMeta?.name?.trim() ||
         fbUser.displayName?.trim() ||
         fbUser.email?.split('@')[0]?.trim() ||
         '';
@@ -90,6 +99,8 @@ export async function ensureUserProfile(
         name: displayName,
         title: isBootstrappedAdmin
           ? 'Platform Super Admin & Senior BME'
+          : signupMeta?.title?.trim()
+          ? signupMeta.title.trim().slice(0, 120)
           : 'Biomedical Professional',
         location: 'India',
         institution: 'SunMedX Clinical Network',
@@ -1245,3 +1256,24 @@ export async function adminMarkPayoutCompleted(
     handleFirestoreError(error, OperationType.UPDATE, `payments/${paymentId}`);
   }
 }
+
+export async function joinInternationalPaymentWaitlist(
+  email: string,
+  region: 'india' | 'international' = 'international',
+  source: 'landing' | 'create_colab' | 'modal' = 'modal'
+): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase().slice(0, 160);
+  const entryId = `wl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `international_waitlist/${entryId}`;
+  try {
+    await setDoc(doc(db, 'international_waitlist', entryId), {
+      email: cleanEmail,
+      region,
+      source,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
