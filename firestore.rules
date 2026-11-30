@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     function isOrgAdmin() {
-      return isVerifiedUser() &&
+      return isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         getUserRole() == 'orgadmin' &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
@@ -307,13 +307,16 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             isOwner(userId) &&
-            incoming().role == existing().role &&
+            (
+              incoming().role == existing().role ||
+              isValidSelfAssignedRole(incoming().role)
+            ) &&
             incoming().status == existing().status &&
             incoming().reputation == existing().reputation &&
             incoming().reputationScore == existing().reputationScore &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'title', 'location', 'institution', 'orgId',
-              'specializations', 'yearsExperience', 'bio', 'photoUrl',
+              'role', 'specializations', 'yearsExperience', 'bio', 'photoUrl',
               'onboardingCompleted', 'updatedAt'
             ])
           )

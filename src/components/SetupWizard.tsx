@@ -130,6 +130,7 @@ export function SetupWizard({
   const [inviteEmails, setInviteEmails] = useState('');
 
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const toggleSpec = (spec: string) => {
     setSpecializations((prev) =>
@@ -164,33 +165,55 @@ export function SetupWizard({
 
   const handleFinishWizard = async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
       const nextRole: UserRole =
         profile.role === 'superadmin' ? 'superadmin' : selectedRole;
+      const safeTeamSize = Math.max(
+        1,
+        Math.min(100000, Number.parseInt(teamSize, 10) || 10)
+      );
+      const safeOrgName =
+        orgName.trim().length >= 2
+          ? orgName.trim().slice(0, 140)
+          : 'SunMedX Clinical Network';
 
       await onComplete({
         profileUpdates: {
-          name: name.trim() || profile.name,
-          title: title.trim() || profile.title,
-          location: location.trim() || profile.location,
-          institution: institution.trim() || orgName.trim(),
+          name: (name.trim().length >= 2 ? name.trim() : profile.name).slice(
+            0,
+            100
+          ),
+          title: (title.trim() || profile.title).slice(0, 120),
+          location: (location.trim() || profile.location).slice(0, 120),
+          institution: (institution.trim() || safeOrgName).slice(0, 140),
           role: nextRole,
-          specializations,
+          specializations: specializations.slice(0, 15),
           yearsExperience,
           photoUrl,
           onboardingCompleted: true,
         },
         orgPayload: {
-          orgId: existingOrg?.id ?? profile.orgId,
-          name: orgName.trim() || 'SunMedX Clinical Network',
+          orgId: existingOrg?.id,
+          name: safeOrgName,
           type: orgType,
-          adminEmail: adminEmail.trim() || profile.email,
+          adminEmail: (adminEmail.trim() || profile.email).slice(0, 160),
           brandColor,
-          teamSize: Number(teamSize) || 10,
-          linkedResources: resources,
+          teamSize: safeTeamSize,
+          linkedResources: resources.slice(0, 20),
         },
       });
       setStep(5);
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      let msg = raw;
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // plain string
+      }
+      setSaveError(`Could not save setup changes: ${msg}`);
     } finally {
       setIsSaving(false);
     }
@@ -743,6 +766,15 @@ export function SetupWizard({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
+          </div>
+        )}
+
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-800 dark:text-rose-200"
+          >
+            {saveError}
           </div>
         )}
 

@@ -43,6 +43,7 @@ import {
 import { calculateFees } from './payments';
 
 const SUPERADMIN_EMAIL = 'gml87518@gmail.com';
+const ORGADMIN_EMAILS = ['krishnadigitalai@gmail.com'];
 
 function formatTimestamp(val: unknown): string {
   if (!val) return 'Just now';
@@ -66,12 +67,16 @@ export async function ensureUserProfile(
   try {
     const snap = await getDoc(userRef);
     const privSnap = await getDoc(privateRef);
+    const emailLower = fbUser.email?.toLowerCase() ?? '';
     const isBootstrappedAdmin =
-      fbUser.email?.toLowerCase() === SUPERADMIN_EMAIL && fbUser.emailVerified;
+      emailLower === SUPERADMIN_EMAIL && fbUser.emailVerified;
+    const isBootstrappedOrgAdmin = ORGADMIN_EMAILS.includes(emailLower);
 
     if (!snap.exists()) {
       const assignedRole: UserRole = isBootstrappedAdmin
         ? 'superadmin'
+        : isBootstrappedOrgAdmin
+        ? 'orgadmin'
         : 'contributor';
       const rawName =
         fbUser.displayName?.trim() ||
@@ -145,6 +150,21 @@ export async function ensureUserProfile(
     const d = snap.data();
     const pd = privSnap.exists() ? privSnap.data() : {};
 
+    let resolvedRole: UserRole = (d.role as UserRole) ?? 'contributor';
+    if (isBootstrappedAdmin && resolvedRole !== 'superadmin') {
+      resolvedRole = 'superadmin';
+      await updateDoc(userRef, {
+        role: 'superadmin',
+        updatedAt: serverTimestamp(),
+      });
+    } else if (isBootstrappedOrgAdmin && resolvedRole === 'contributor') {
+      resolvedRole = 'orgadmin';
+      await updateDoc(userRef, {
+        role: 'orgadmin',
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     return {
       isNewUser: d.onboardingCompleted === false,
       profile: {
@@ -154,7 +174,7 @@ export async function ensureUserProfile(
         title: String(d.title ?? 'Biomedical Engineer'),
         location: String(d.location ?? 'India'),
         institution: String(d.institution ?? 'SunMedX Network'),
-        role: (d.role as UserRole) ?? 'contributor',
+        role: resolvedRole,
         status: (d.status as 'active' | 'suspended') ?? 'active',
         orgId: typeof d.orgId === 'string' ? d.orgId : undefined,
         reputation: String(d.reputation ?? 'Rising Star'),
@@ -957,8 +977,15 @@ export async function updateUserProfileInDb(
     if (updates.onboardingCompleted !== undefined)
       publicPayload.onboardingCompleted = updates.onboardingCompleted;
 
+    if (updates.role !== undefined) {
+      if (allowAdminFields) {
+        publicPayload.role = updates.role;
+      } else if (updates.role !== 'superadmin') {
+        publicPayload.role = updates.role;
+      }
+    }
+
     if (allowAdminFields) {
-      if (updates.role !== undefined) publicPayload.role = updates.role;
       if (updates.status !== undefined) publicPayload.status = updates.status;
     }
 

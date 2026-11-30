@@ -882,27 +882,36 @@ export default function App() {
       });
     }
 
+    const nextRole =
+      profile.role === 'superadmin'
+        ? 'superadmin'
+        : params.profileUpdates.role && params.profileUpdates.role !== 'superadmin'
+        ? params.profileUpdates.role
+        : profile.role;
+
     const mergedUpdates: Partial<UserProfile> = {
       ...params.profileUpdates,
+      role: nextRole,
       ...(resolvedOrgId ? { orgId: resolvedOrgId } : {}),
       onboardingCompleted: true,
     };
 
-    // Keep role immutable for non-superadmin self-updates per firestore.rules
     await updateUserProfileInDb(profile.uid, mergedUpdates, false);
     setProfile((prev) => ({
       ...prev,
       ...mergedUpdates,
-      role: prev.role,
+      role: nextRole,
     }));
     showToast('Workspace & SunMedX Ecosystem saved');
   };
 
   const myOrg = useMemo(
     () =>
-      organizations.find((o) => o.id === profile.orgId) ??
-      organizations.find((o) => o.adminId === profile.uid) ??
-      organizations[0],
+      organizations.find(
+        (o) =>
+          (o.id === profile.orgId && o.adminId === profile.uid) ||
+          o.adminId === profile.uid
+      ),
     [organizations, profile.orgId, profile.uid]
   );
 
@@ -1036,6 +1045,7 @@ export default function App() {
 
           {screen === 'wizard' && (
             <SetupWizard
+              key={`${profile.uid}-${myOrg?.id ?? 'new'}`}
               profile={profile}
               existingOrg={myOrg}
               onComplete={handleWizardComplete}

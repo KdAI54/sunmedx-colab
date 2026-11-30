@@ -19,28 +19,44 @@ export function BrandMark({ className = 'w-7 h-7' }: { className?: string }) {
         height="30"
         rx="7"
         stroke="#06B6D4"
-        strokeOpacity="0.4"
+        strokeOpacity="0.45"
         strokeWidth="1"
       />
+      {/* Radiant Solar Halo ("Sun") */}
       <path
-        d="M18.5 7.5L21 10L15.5 15.5L13 13L18.5 7.5Z"
-        stroke="#06B6D4"
-        strokeWidth="1.75"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M14.2 14.2C11.8 16.6 11.5 20.5 13.8 23.2"
+        d="M9.5 14A6.5 6.5 0 0 1 22.5 14"
         stroke="#F4A724"
         strokeWidth="2"
         strokeLinecap="round"
       />
+      {/* Collaborative X-Helix Arms ("Colab + X") */}
       <path
-        d="M9 24.5H23"
-        stroke="#FFFFFF"
-        strokeWidth="2"
+        d="M9 9.5L23 22.5"
+        stroke="#06B6D4"
+        strokeWidth="2.2"
         strokeLinecap="round"
       />
-      <circle cx="20.5" cy="20.5" r="2" fill="#10B981" />
+      <path
+        d="M23 9.5L9 22.5"
+        stroke="#10B981"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      {/* Central Biomedical Pulse Core ("Med") */}
+      <circle
+        cx="16"
+        cy="16"
+        r="3.2"
+        fill="#0F172A"
+        stroke="#FFFFFF"
+        strokeWidth="1.6"
+      />
+      <circle cx="16" cy="16" r="1.4" fill="#F4A724" />
+      {/* Interconnected Collaborator Nodes */}
+      <circle cx="9" cy="9.5" r="2" fill="#06B6D4" />
+      <circle cx="23" cy="9.5" r="2" fill="#10B981" />
+      <circle cx="9" cy="22.5" r="2" fill="#10B981" />
+      <circle cx="23" cy="22.5" r="2" fill="#06B6D4" />
     </svg>
   );
 }
