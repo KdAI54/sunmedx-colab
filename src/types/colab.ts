@@ -36,6 +36,7 @@ export type ScreenRoute =
   | 'home'
   | 'create'
   | 'workspace'
+  | 'academy'
   | 'alerts'
   | 'profile'
   | 'admin'
@@ -133,6 +134,12 @@ export interface Colab {
   attachmentSize?: string;
   attachmentUrl?: string;
   disputeNotes?: string;
+  academyPipelineStatus?:
+    | 'None'
+    | 'Under Review'
+    | 'Approved'
+    | 'In Production'
+    | 'Published';
   hypotheses: Hypothesis[];
   insights: Insight[];
   deliverables: Deliverable[];
@@ -178,6 +185,12 @@ export interface UserProfile {
   baseCreated: number;
   baseSolved: number;
   baseEarned: number;
+  phone?: string;
+  whatsappOptIn?: boolean;
+  notifyNewColabs?: boolean;
+  notifyHypotheses?: boolean;
+  notifyAwards?: boolean;
+  notifyAcademy?: boolean;
 }
 
 export type ResourceType =
@@ -271,3 +284,122 @@ export interface FeeBreakdown {
   validatorFee: number;
   contributorPayout: number;
 }
+
+export type AcademyDifficulty = 'Beginner' | 'Intermediate' | 'Advanced';
+
+export interface AcademyModule {
+  id: string;
+  title: string;
+  duration: string;
+  previewAvailable: boolean;
+  embedUrl?: string;
+  notesSummary: string;
+  quizQuestion: string;
+}
+
+export interface AcademyCourse {
+  id: string;
+  title: string;
+  domain: string;
+  description: string;
+  price: number;
+  isFree: boolean;
+  moduleCount: number;
+  duration: string;
+  difficulty: AcademyDifficulty;
+  instructorName: string;
+  instructorCredential: string;
+  instructorLinkedin?: string;
+  graphyEmbedUrl?: string;
+  originColabId?: string;
+  originColabTitle?: string;
+  badge?: '' | 'NEW' | 'POPULAR' | 'FEATURED';
+  enrolledCount: number;
+  rating: number;
+  published: boolean;
+  featured?: boolean;
+  modules: AcademyModule[];
+  createdAt?: string;
+}
+
+export interface AcademyEnrollment {
+  id: string;
+  userId: string;
+  userName: string;
+  courseId: string;
+  courseTitle: string;
+  domain: string;
+  pricePaid: number;
+  paymentMethod: 'free' | 'razorpay' | 'colab_unlock' | 'path_bundle';
+  paymentRef?: string;
+  completedModules: string[];
+  progressPercent: number;
+  status: 'active' | 'completed';
+  enrolledAt: string;
+}
+
+export interface AcademyCertificate {
+  id: string;
+  userId: string;
+  userName: string;
+  courseId: string;
+  courseTitle: string;
+  domain: string;
+  instructorName: string;
+  issuedAt: string;
+}
+
+export interface LearningPath {
+  id: string;
+  title: string;
+  levelLabel: string;
+  coursesCount: number;
+  duration: string;
+  price: number;
+  savePercent: number;
+  accent: 'violet' | 'cyan' | 'amber';
+  badge?: string;
+  includes: string[];
+  courseIds: string[];
+}
+
+export type WhatsAppTemplateKey =
+  | 'colab_created'
+  | 'hypothesis_added'
+  | 'contributor_joined'
+  | 'deliverable_submitted'
+  | 'colab_awarded'
+  | 'payout_processed'
+  | 'ai_solve_complete'
+  | 'academy_enrolled'
+  | 'course_module_reminder'
+  | 'certificate_ready'
+  | 'new_course_alert'
+  | 'superadmin_alert';
+
+export interface WhatsAppLog {
+  id: string;
+  template: WhatsAppTemplateKey | string;
+  userId?: string;
+  userName?: string;
+  actorId: string;
+  status: 'sent' | 'failed' | 'queued' | 'skipped';
+  error?: string;
+  preview: string;
+  colabId?: string;
+  courseId?: string;
+  createdAt: string;
+}
+
+export interface WhatsAppBroadcast {
+  id: string;
+  message: string;
+  targetGroup: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  senderId: string;
+  senderName: string;
+  createdAt: string;
+}
+

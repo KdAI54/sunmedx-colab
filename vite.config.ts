@@ -45,6 +45,59 @@ function isTransientDemandError(err: unknown): boolean {
   );
 }
 
+const SUPERADMIN_EMAILS = ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
+
+function formatPhoneE164(raw: string): string {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length < 10 || digits.length > 15) return '';
+  return `+${digits}`;
+}
+
+async function verifyFirebaseBearerToken(
+  authHeader: string | undefined,
+  firebaseApiKey: string,
+): Promise<{ok: true; uid: string; email: string; emailVerified: boolean} | {ok: false; error: string}> {
+  const match = String(authHeader || '').match(/^Bearer\s+(.+)$/i);
+  const idToken = match?.[1]?.trim();
+  if (!idToken) {
+    return {ok: false, error: 'Missing Authorization Bearer token.'};
+  }
+  if (firebaseApiKey) {
+    try {
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({idToken}),
+        },
+      );
+      if (!lookupRes.ok) {
+        return {ok: false, error: 'Invalid or expired Firebase session token.'};
+      }
+      const data = (await lookupRes.json()) as {
+        users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>;
+      };
+      const user = data.users?.[0];
+      if (!user?.localId) {
+        return {ok: false, error: 'Firebase user not found for token.'};
+      }
+      return {
+        ok: true,
+        uid: user.localId,
+        email: (user.email || '').toLowerCase(),
+        emailVerified: Boolean(user.emailVerified),
+      };
+    } catch {
+      return {ok: false, error: 'Failed to verify Firebase session token.'};
+    }
+  }
+  return {ok: false, error: 'FIREBASE_API_KEY is not configured for server verification.'};
+}
+
+
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
 
@@ -369,6 +422,292 @@ export default defineConfig(({mode}) => {
                 JSON.stringify({
                   ok: false,
                   error: extractReadableError(err, 'AI generation failed.'),
+                }),
+              );
+            }
+          });
+
+          server.middlewares.use('/api/whatsapp/status', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            const hasKey = Boolean(resolveKey('BREVO_API_KEY'));
+            const hasSender = Boolean(resolveKey('BREVO_WHATSAPP_SENDER'));
+            res.end(
+              JSON.stringify({
+                configured: hasKey && hasSender,
+                hasApiKey: hasKey,
+                hasSender,
+                provider: 'brevo',
+              }),
+            );
+          });
+
+          server.middlewares.use('/api/whatsapp/send', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.end(JSON.stringify({ok: false, error: 'Method not allowed'}));
+              return;
+            }
+            const fbKey =
+              resolveKey('FIREBASE_API_KEY') ||
+              resolveKey('VITE_FIREBASE_API_KEY');
+            const authCheck = await verifyFirebaseBearerToken(
+              req.headers.authorization,
+              fbKey,
+            );
+            if (!authCheck.ok) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ok: false, error: authCheck.error}));
+              return;
+            }
+
+            const brevoKey = resolveKey('BREVO_API_KEY');
+            const senderRaw = resolveKey('BREVO_WHATSAPP_SENDER');
+            const senderNumber = formatPhoneE164(senderRaw);
+            if (!brevoKey || !senderNumber) {
+              res.statusCode = 501;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  missingSecret: true,
+                  error:
+                    'Brevo WhatsApp requires BREVO_API_KEY and BREVO_WHATSAPP_SENDER in server secrets.',
+                }),
+              );
+              return;
+            }
+
+            try {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) {
+                chunks.push(
+                  typeof chunk === 'string' ? Buffer.from(chunk) : chunk,
+                );
+              }
+              const body = JSON.parse(
+                Buffer.concat(chunks).toString('utf8') || '{}',
+              ) as {
+                phoneNumber?: string;
+                text?: string;
+                templateId?: number;
+                params?: Record<string, string>;
+              };
+              const recipient = formatPhoneE164(body.phoneNumber || '');
+              const text = String(body.text || '').trim().slice(0, 1000);
+              if (!recipient) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Valid recipient WhatsApp number is required.',
+                  }),
+                );
+                return;
+              }
+              if (!text && !body.templateId) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Message text or templateId is required.',
+                  }),
+                );
+                return;
+              }
+
+              const brevoPayload: Record<string, unknown> = {
+                senderNumber,
+                contactNumbers: [recipient],
+              };
+              if (typeof body.templateId === 'number' && body.templateId > 0) {
+                brevoPayload.templateId = body.templateId;
+                if (body.params) brevoPayload.params = body.params;
+              } else {
+                brevoPayload.text = text;
+              }
+
+              const upstream = await fetch(
+                'https://api.brevo.com/v3/whatsapp/sendMessage',
+                {
+                  method: 'POST',
+                  headers: {
+                    'api-key': brevoKey,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify(brevoPayload),
+                },
+              );
+              const data = (await upstream.json().catch(() => ({}))) as {
+                message?: string;
+                messageId?: string;
+              };
+              if (!upstream.ok) {
+                res.statusCode = upstream.status;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: data.message || 'Brevo WhatsApp send failed.',
+                  }),
+                );
+                return;
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  messageId: data.messageId || 'sent',
+                }),
+              );
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: extractReadableError(err, 'WhatsApp send failed.'),
+                }),
+              );
+            }
+          });
+
+          server.middlewares.use('/api/whatsapp/broadcast', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.end(JSON.stringify({ok: false, error: 'Method not allowed'}));
+              return;
+            }
+            const fbKey =
+              resolveKey('FIREBASE_API_KEY') ||
+              resolveKey('VITE_FIREBASE_API_KEY');
+            const authCheck = await verifyFirebaseBearerToken(
+              req.headers.authorization,
+              fbKey,
+            );
+            if (!authCheck.ok) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ok: false, error: authCheck.error}));
+              return;
+            }
+            if (
+              !authCheck.emailVerified ||
+              !SUPERADMIN_EMAILS.includes(authCheck.email)
+            ) {
+              res.statusCode = 403;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'Super Admin authorization required for broadcasts.',
+                }),
+              );
+              return;
+            }
+
+            const brevoKey = resolveKey('BREVO_API_KEY');
+            const senderNumber = formatPhoneE164(
+              resolveKey('BREVO_WHATSAPP_SENDER'),
+            );
+            if (!brevoKey || !senderNumber) {
+              res.statusCode = 501;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  missingSecret: true,
+                  error:
+                    'Brevo WhatsApp requires BREVO_API_KEY and BREVO_WHATSAPP_SENDER in server secrets.',
+                }),
+              );
+              return;
+            }
+
+            try {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) {
+                chunks.push(
+                  typeof chunk === 'string' ? Buffer.from(chunk) : chunk,
+                );
+              }
+              const body = JSON.parse(
+                Buffer.concat(chunks).toString('utf8') || '{}',
+              ) as {
+                message?: string;
+                recipients?: string[];
+              };
+              const message = String(body.message || '').trim().slice(0, 500);
+              const recipients = Array.isArray(body.recipients)
+                ? body.recipients
+                    .map((p) => formatPhoneE164(p))
+                    .filter(Boolean)
+                    .slice(0, 500)
+                : [];
+              if (message.length < 2) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Broadcast message must be at least 2 characters.',
+                  }),
+                );
+                return;
+              }
+              if (recipients.length === 0) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'No valid opted-in recipient phone numbers provided.',
+                  }),
+                );
+                return;
+              }
+
+              let sentCount = 0;
+              let failedCount = 0;
+              const formattedText = `🔬 *SunMedX Colab*\n\n${message}\n\nsunmedxcolab.com`;
+
+              for (const phone of recipients) {
+                try {
+                  const upstream = await fetch(
+                    'https://api.brevo.com/v3/whatsapp/sendMessage',
+                    {
+                      method: 'POST',
+                      headers: {
+                        'api-key': brevoKey,
+                        'Content-Type': 'application/json',
+                      },
+                      body: JSON.stringify({
+                        senderNumber,
+                        contactNumbers: [phone],
+                        text: formattedText,
+                      }),
+                    },
+                  );
+                  if (upstream.ok) {
+                    sentCount += 1;
+                  } else {
+                    failedCount += 1;
+                  }
+                } catch {
+                  failedCount += 1;
+                }
+                await new Promise((r) => setTimeout(r, 80));
+              }
+
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  sentCount,
+                  failedCount,
+                  total: recipients.length,
+                }),
+              );
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: extractReadableError(err, 'Broadcast failed.'),
                 }),
               );
             }

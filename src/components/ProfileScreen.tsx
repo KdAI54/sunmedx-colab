@@ -34,6 +34,7 @@ import {
   RoleBadgeText,
   StatusIndicator,
 } from './BrandPrimitives';
+import { WhatsAppOptInCard } from './WhatsAppOptInCard';
 
 interface ProfileScreenProps {
   profile: UserProfile;
@@ -41,8 +42,10 @@ interface ProfileScreenProps {
   payments: PaymentRecord[];
   organizations: Organization[];
   onSaveProfile: (updated: UserProfile) => Promise<void>;
+  onUpdateProfilePrefs?: (updates: Partial<UserProfile>) => void;
   onOpenColab: (colabId: string) => void;
   onOpenWizard: () => void;
+  onToast?: (msg: string) => void;
 }
 
 export function ProfileScreen({
@@ -51,8 +54,10 @@ export function ProfileScreen({
   payments,
   organizations,
   onSaveProfile,
+  onUpdateProfilePrefs,
   onOpenColab,
   onOpenWizard,
+  onToast,
 }: ProfileScreenProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(profile.name);
@@ -594,6 +599,13 @@ export function ProfileScreen({
           )}
         </div>
       </section>
+
+      {/* WhatsApp Notification Preferences */}
+      <WhatsAppOptInCard
+        profile={profile}
+        onUpdated={onUpdateProfilePrefs}
+        onToast={onToast}
+      />
 
       {/* Recent Colabs with Tabs */}
       <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">

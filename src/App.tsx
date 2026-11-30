@@ -11,6 +11,9 @@ import {
 } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import type {
+  AcademyCertificate,
+  AcademyCourse,
+  AcademyEnrollment,
   AIDepth,
   AIEngineId,
   AIOutputType,
@@ -21,6 +24,7 @@ import type {
   Hypothesis,
   Insight,
   InsightType,
+  LearningPath,
   LinkedResource,
   NotificationItem,
   Organization,
@@ -29,6 +33,9 @@ import type {
   ScreenRoute,
   UserProfile,
   UserRole,
+  WhatsAppBroadcast,
+  WhatsAppLog,
+  WhatsAppTemplateKey,
   WorkspaceTab,
 } from './types/colab';
 import {
@@ -40,6 +47,7 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_ORGANIZATIONS,
 } from './data/seedData';
+import { INITIAL_ACADEMY_COURSES } from './data/academyData';
 import { auth, db, googleProvider, isFirebaseConfigured } from './lib/firebase';
 import {
   acceptDeliverableAndReleaseBounty,
@@ -51,30 +59,45 @@ import {
   adminUpdateColab,
   adminUpdatePlatformConfig,
   createColabWithEscrow,
+  deleteAcademyCourse,
   deleteColabHypothesis,
+  enrollInAcademyCourse,
   ensureUserProfile,
+  fetchOptedInPhonesForAdmin,
+  listenToAcademyCourses,
   listenToAllUsersForAdmin,
   listenToColabs,
   listenToColabWorkspace,
   listenToOrganizations,
   listenToPayments,
   listenToPlatformConfig,
+  listenToUserCertificates,
+  listenToUserEnrollments,
   listenToUserNotifications,
+  listenToWhatsAppBroadcasts,
+  listenToWhatsAppLogs,
+  logWhatsAppBroadcast,
+  logWhatsAppEvent,
   markNotificationRead,
   rejectColabDeliverable,
+  saveAcademyCourse,
   saveOrganizationAndResources,
+  seedAcademyCoursesIfEmpty,
   seedInitialFirestoreData,
   setPendingSignupMeta,
   submitColabDeliverable,
   toggleHypothesisUpvote,
+  updateEnrollmentProgress,
   updateUserProfileInDb,
 } from './lib/db';
 import { handleFirestoreError, OperationType } from './lib/firestoreErrors';
 import { AI_ENGINES, solveColabWithAIRequest } from './lib/aiSolve';
+import { sendWhatsAppViaProxy, WA_TEMPLATES } from './lib/whatsapp';
 import { AppShell } from './components/AppShell';
 import { HomeFeed } from './components/HomeFeed';
 import { CreateColab, type NewColabPayload } from './components/CreateColab';
 import { ColabWorkspace } from './components/ColabWorkspace';
+import { AcademyScreen } from './components/AcademyScreen';
 import { AlertsScreen } from './components/AlertsScreen';
 import { ProfileScreen } from './components/ProfileScreen';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -145,6 +168,20 @@ export default function App() {
     DEFAULT_PLATFORM_CONFIG
   );
 
+  const [academyCourses, setAcademyCourses] = useState<AcademyCourse[]>(
+    INITIAL_ACADEMY_COURSES
+  );
+  const [academyEnrollments, setAcademyEnrollments] = useState<
+    AcademyEnrollment[]
+  >([]);
+  const [academyCertificates, setAcademyCertificates] = useState<
+    AcademyCertificate[]
+  >([]);
+  const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppLog[]>([]);
+  const [whatsappBroadcasts, setWhatsappBroadcasts] = useState<
+    WhatsAppBroadcast[]
+  >([]);
+
   const [draft, setDraft] = useState<ColabDraft | null>(() =>
     readStorage<ColabDraft | null>(STORAGE_KEYS.draft, null)
   );
@@ -152,7 +189,14 @@ export default function App() {
     readStorage<string[]>(STORAGE_KEYS.joined, [])
   );
 
-  const [screen, setScreen] = useState<ScreenRoute>('home');
+  const initialDeepLinkAcademy =
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('view') === 'academy' ||
+      window.location.hash === '#academy');
+
+  const [screen, setScreen] = useState<ScreenRoute>(
+    initialDeepLinkAcademy ? 'academy' : 'home'
+  );
   const [selectedColabId, setSelectedColabId] = useState<string>(
     INITIAL_COLABS[0].id
   );
@@ -160,7 +204,9 @@ export default function App() {
   const [isFeedLoading, setIsFeedLoading] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
-  const [showGuestExplorer, setShowGuestExplorer] = useState<boolean>(false);
+  const [showGuestExplorer, setShowGuestExplorer] = useState<boolean>(
+    initialDeepLinkAcademy
+  );
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<string | null>(null);
@@ -235,6 +281,11 @@ export default function App() {
         setOrganizations(INITIAL_ORGANIZATIONS);
         setPayments([]);
         setAdminUsers([]);
+        setAcademyCourses(INITIAL_ACADEMY_COURSES);
+        setAcademyEnrollments([]);
+        setAcademyCertificates([]);
+        setWhatsappLogs([]);
+        setWhatsappBroadcasts([]);
         setPlatformConfig(DEFAULT_PLATFORM_CONFIG);
         setIsFeedLoading(false);
         return;
@@ -256,6 +307,7 @@ export default function App() {
 
         if (resolvedProfile.role === 'superadmin') {
           await seedInitialFirestoreData(fbUser, resolvedProfile.role);
+          await seedAcademyCoursesIfEmpty(resolvedProfile.role);
         }
       } catch (err) {
         console.error('Auth initialization error:', err);
@@ -303,6 +355,26 @@ export default function App() {
         setPlatformConfig(cfg);
       })
     );
+    unsubs.push(
+      listenToAcademyCourses(profile.role, (courses) => {
+        setAcademyCourses(courses);
+      })
+    );
+    unsubs.push(
+      listenToUserEnrollments(profile.uid, profile.role, (list) => {
+        setAcademyEnrollments(list);
+      })
+    );
+    unsubs.push(
+      listenToUserCertificates(profile.uid, profile.role, (certs) => {
+        setAcademyCertificates(certs);
+      })
+    );
+    unsubs.push(
+      listenToWhatsAppLogs(profile.uid, profile.role, (logs) => {
+        setWhatsappLogs(logs);
+      })
+    );
 
     if (profile.role === 'superadmin' || profile.role === 'orgadmin') {
       unsubs.push(
@@ -312,6 +384,16 @@ export default function App() {
       );
     } else {
       setAdminUsers([]);
+    }
+
+    if (profile.role === 'superadmin') {
+      unsubs.push(
+        listenToWhatsAppBroadcasts(profile.role, (items) => {
+          setWhatsappBroadcasts(items);
+        })
+      );
+    } else {
+      setWhatsappBroadcasts([]);
     }
 
     return () => {
@@ -620,6 +702,93 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const dispatchWhatsAppNotification = useCallback(
+    async (params: {
+      templateKey: WhatsAppTemplateKey;
+      data: Record<string, string | number>;
+      targetUid?: string;
+      targetName?: string;
+      colabId?: string;
+      courseId?: string;
+      prefFlag?: 'notifyNewColabs' | 'notifyHypotheses' | 'notifyAwards' | 'notifyAcademy';
+    }) => {
+      if (!isAuthenticated || !profile.uid || profile.uid === 'guest-preview') {
+        return;
+      }
+      const preview = WA_TEMPLATES[params.templateKey].preview(params.data);
+      const isSelfTarget = !params.targetUid || params.targetUid === profile.uid;
+
+      if (isSelfTarget) {
+        if (params.prefFlag && profile[params.prefFlag] === false) {
+          return;
+        }
+        if (!profile.whatsappOptIn || !profile.phone) {
+          await logWhatsAppEvent({
+            template: params.templateKey,
+            actorId: profile.uid,
+            userId: profile.uid,
+            userName: profile.name,
+            status: 'queued',
+            preview,
+            colabId: params.colabId,
+            courseId: params.courseId,
+          });
+          return;
+        }
+        const res = await sendWhatsAppViaProxy({
+          phoneNumber: profile.phone,
+          text: preview,
+        });
+        await logWhatsAppEvent({
+          template: params.templateKey,
+          actorId: profile.uid,
+          userId: profile.uid,
+          userName: profile.name,
+          status: res.ok ? 'sent' : res.missingSecret ? 'queued' : 'failed',
+          error: res.error,
+          preview,
+          colabId: params.colabId,
+          courseId: params.courseId,
+        });
+        return;
+      }
+
+      if (profile.role === 'superadmin' && params.targetUid) {
+        const phones = await fetchOptedInPhonesForAdmin([params.targetUid]);
+        if (phones.length > 0) {
+          const res = await sendWhatsAppViaProxy({
+            phoneNumber: phones[0],
+            text: preview,
+          });
+          await logWhatsAppEvent({
+            template: params.templateKey,
+            actorId: profile.uid,
+            userId: params.targetUid,
+            userName: params.targetName,
+            status: res.ok ? 'sent' : res.missingSecret ? 'queued' : 'failed',
+            error: res.error,
+            preview,
+            colabId: params.colabId,
+            courseId: params.courseId,
+          });
+          return;
+        }
+      }
+
+      await logWhatsAppEvent({
+        template: params.templateKey,
+        actorId: profile.uid,
+        userId: params.targetUid,
+        userName: params.targetName,
+        status: 'queued',
+        preview,
+        colabId: params.colabId,
+        courseId: params.courseId,
+      });
+    },
+    [isAuthenticated, profile]
+  );
+
   const handlePublishColab = async (payload: NewColabPayload) => {
     if (!requireAuth()) return;
     const colabId = `colab_${Date.now()}`;
@@ -639,6 +808,18 @@ export default function App() {
       attachmentSize: payload.attachmentSize,
       razorpayPaymentId: payload.razorpayPaymentId,
       platformConfig,
+    });
+    void dispatchWhatsAppNotification({
+      templateKey: 'colab_created',
+      prefFlag: 'notifyNewColabs',
+      colabId,
+      data: {
+        userName: profile.name,
+        colabTitle: payload.title,
+        domain: payload.domain,
+        recognitionAmount: payload.bounty.toLocaleString('en-IN'),
+        deadline: payload.deadlineDate || 'Flexible',
+      },
     });
     setDraft(null);
     setSelectedColabId(colabId);
@@ -682,6 +863,20 @@ export default function App() {
         contributorInitials: nextInitials,
         updatedAt: serverTimestamp(),
       });
+      if (joining && target.ownerId && target.ownerId !== profile.uid) {
+        void dispatchWhatsAppNotification({
+          templateKey: 'contributor_joined',
+          targetUid: target.ownerId,
+          targetName: target.ownerName,
+          colabId,
+          data: {
+            ownerName: target.ownerName,
+            contributorName: profile.name,
+            contributorRole: profile.title,
+            colabTitle: target.title,
+          },
+        });
+      }
       showToast(joining ? 'Joined Colab team' : 'Left Colab team');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `colabs/${colabId}`);
@@ -691,6 +886,22 @@ export default function App() {
   const handleAddHypothesis = async (colabId: string, content: string) => {
     if (!requireAuth()) return;
     await addColabHypothesis(colabId, profile, content);
+    const target = enrichedColabs.find((c) => c.id === colabId);
+    if (target && target.ownerId !== profile.uid) {
+      void dispatchWhatsAppNotification({
+        templateKey: 'hypothesis_added',
+        targetUid: target.ownerId,
+        targetName: target.ownerName,
+        colabId,
+        data: {
+          ownerName: target.ownerName,
+          contributorName: profile.name,
+          contributorRole: profile.title,
+          colabTitle: target.title,
+          hypothesisPreview: content,
+        },
+      });
+    }
     showToast('Hypothesis posted to workspace');
   };
 
@@ -723,6 +934,17 @@ export default function App() {
       outputType: params.outputType,
       depth: params.depth,
       content: result.content,
+    });
+    void dispatchWhatsAppNotification({
+      templateKey: 'ai_solve_complete',
+      prefFlag: 'notifyHypotheses',
+      colabId: colab.id,
+      data: {
+        userName: profile.name,
+        aiEngine: result.modelLabel || AI_ENGINES[params.engine].name,
+        colabTitle: colab.title,
+        outputType: params.outputType.replace('_', ' '),
+      },
     });
     setWorkspaceTab('hypotheses');
     showToast(
@@ -777,6 +999,21 @@ export default function App() {
       fileUrl,
       summary,
     });
+    if (colab.ownerId !== profile.uid) {
+      void dispatchWhatsAppNotification({
+        templateKey: 'deliverable_submitted',
+        targetUid: colab.ownerId,
+        targetName: colab.ownerName,
+        colabId,
+        data: {
+          ownerName: colab.ownerName,
+          contributorName: profile.name,
+          colabTitle: colab.title,
+          fileType: fileName,
+          recognitionAmount: colab.bounty.toLocaleString('en-IN'),
+        },
+      });
+    }
     showToast('Deliverable submitted for review');
   };
 
@@ -786,6 +1023,18 @@ export default function App() {
     const deliverable = workspaceDeliverables.find((d) => d.id === deliverableId);
     if (!colab || !deliverable) return;
     await acceptDeliverableAndReleaseBounty(colab, deliverable);
+    void dispatchWhatsAppNotification({
+      templateKey: 'colab_awarded',
+      targetUid: deliverable.authorId,
+      targetName: deliverable.authorName,
+      colabId,
+      data: {
+        contributorName: deliverable.authorName,
+        colabTitle: colab.title,
+        recognitionAmount: colab.bounty.toLocaleString('en-IN'),
+        ownerName: colab.ownerName,
+      },
+    });
     showToast(`⊕ Colab of ${formatINR(colab.bounty)} awarded!`);
   };
 
@@ -902,6 +1151,21 @@ export default function App() {
   const handleMarkPayoutCompleted = async (paymentId: string) => {
     if (!requireAuth()) return;
     await adminMarkPayoutCompleted(paymentId);
+    const pay = payments.find((p) => p.id === paymentId);
+    if (pay && pay.payeeId) {
+      void dispatchWhatsAppNotification({
+        templateKey: 'payout_processed',
+        targetUid: pay.payeeId,
+        targetName: pay.payeeName || 'Specialist',
+        colabId: pay.colabId,
+        data: {
+          userName: pay.payeeName || 'Specialist',
+          amount: pay.contributorPayout.toLocaleString('en-IN'),
+          bankName: 'UPI / NEFT',
+          utr: pay.razorpayPaymentId || paymentId,
+        },
+      });
+    }
     showToast('Recognition award marked as completed');
   };
 
@@ -910,6 +1174,156 @@ export default function App() {
     await adminUpdatePlatformConfig(next);
     setPlatformConfig(next);
     showToast('Platform settings saved');
+  };
+
+  const handleEnrollAcademyCourse = async (
+    course: AcademyCourse,
+    method: AcademyEnrollment['paymentMethod'],
+    pricePaid: number,
+    paymentRef?: string
+  ): Promise<AcademyEnrollment | null> => {
+    if (!requireAuth()) return null;
+    if (method === 'colab_unlock' && pricePaid > 0) {
+      if (profile.availableBalance < pricePaid) {
+        showToast('Insufficient ⊕ Colab Wallet balance for this enrollment.');
+        return null;
+      }
+      try {
+        await updateDoc(doc(db, 'users', profile.uid, 'private', 'info'), {
+          availableBalance: profile.availableBalance - pricePaid,
+          updatedAt: serverTimestamp(),
+        });
+        setProfile((prev) => ({
+          ...prev,
+          availableBalance: Math.max(0, prev.availableBalance - pricePaid),
+        }));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${profile.uid}/private/info`);
+      }
+    }
+
+    const enrollment = await enrollInAcademyCourse({
+      profile,
+      course,
+      paymentMethod: method,
+      pricePaid,
+      paymentRef,
+    });
+
+    void dispatchWhatsAppNotification({
+      templateKey: 'academy_enrolled',
+      prefFlag: 'notifyAcademy',
+      courseId: course.id,
+      data: {
+        userName: profile.name,
+        courseName: course.title,
+        moduleCount: course.moduleCount,
+        duration: course.duration,
+        instructorName: course.instructorName,
+      },
+    });
+    showToast(`Enrolled in "${course.title}"!`);
+    return enrollment;
+  };
+
+  const handleEnrollLearningPath = async (
+    path: LearningPath,
+    matchedCourses: AcademyCourse[]
+  ) => {
+    if (!requireAuth()) return;
+    let count = 0;
+    for (const c of matchedCourses) {
+      const already = academyEnrollments.some(
+        (e) => e.userId === profile.uid && e.courseId === c.id
+      );
+      if (!already && (c.isFree || c.price === 0)) {
+        await handleEnrollAcademyCourse(c, 'free', 0);
+        count++;
+      }
+    }
+    showToast(
+      count > 0
+        ? `Enrolled in ${count} courses from "${path.title}"!`
+        : `Path "${path.title}" ready — open any paid course to complete checkout.`
+    );
+  };
+
+  const handleToggleAcademyModule = async (
+    course: AcademyCourse,
+    enrollment: AcademyEnrollment,
+    moduleId: string,
+    completed: boolean
+  ) => {
+    if (!requireAuth()) return;
+    const { progressPercent, certificateIssued } = await updateEnrollmentProgress({
+      profile,
+      course,
+      enrollment,
+      moduleId,
+      completed,
+    });
+    if (certificateIssued) {
+      void dispatchWhatsAppNotification({
+        templateKey: 'certificate_ready',
+        prefFlag: 'notifyAcademy',
+        courseId: course.id,
+        data: {
+          userName: profile.name,
+          courseName: course.title,
+          certificateId: certificateIssued.id,
+        },
+      });
+      showToast(`🏆 Certificate unlocked for "${course.title}"!`);
+    } else {
+      showToast(`Course progress updated (${progressPercent}%)`);
+    }
+  };
+
+  const handleSubmitColabToPipeline = async (colabId: string) => {
+    if (!requireAuth()) return;
+    await adminUpdateColab(colabId, { academyPipelineStatus: 'Under Review' });
+    showToast('Colab submitted to Academy curriculum pipeline');
+  };
+
+  const handleSaveAcademyCourse = async (
+    course: Omit<AcademyCourse, 'id' | 'createdAt'> & { id?: string }
+  ) => {
+    if (!requireAuth()) return;
+    const isNew = !course.id;
+    const savedId = await saveAcademyCourse(course);
+    if (isNew && course.published) {
+      await logWhatsAppEvent({
+        template: 'new_course_alert',
+        actorId: profile.uid,
+        userId: profile.uid,
+        userName: profile.name,
+        status: 'queued',
+        courseId: savedId,
+        preview: WA_TEMPLATES.new_course_alert.preview({
+          userName: 'Specialist',
+          courseName: course.title,
+          domain: course.domain,
+          price: course.isFree ? 0 : course.price,
+          instructorName: course.instructorName,
+        }),
+      });
+    }
+    showToast(`Course "${course.title}" saved`);
+  };
+
+  const handleDeleteAcademyCourse = async (courseId: string) => {
+    if (!requireAuth()) return;
+    await deleteAcademyCourse(courseId);
+    showToast('Academy course deleted');
+  };
+
+  const handleUpdateColabPipeline = async (
+    colabId: string,
+    status: NonNullable<Colab['academyPipelineStatus']>
+  ) => {
+    if (!requireAuth()) return;
+    await adminUpdateColab(colabId, { academyPipelineStatus: status });
+    showToast(`Pipeline status updated to ${status}`);
   };
 
   const handleWizardComplete = async (params: {
@@ -980,6 +1394,8 @@ export default function App() {
       ? 'Explore Colabs'
       : screen === 'create'
       ? 'Create New Colab'
+      : screen === 'academy'
+      ? 'SunMedX Academy'
       : screen === 'workspace'
       ? activeColab?.title ?? 'Colab Workspace'
       : screen === 'alerts'
@@ -1012,6 +1428,11 @@ export default function App() {
           onExploreColabs={() => {
             setShowGuestExplorer(true);
             setScreen('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenAcademy={() => {
+            setShowGuestExplorer(true);
+            setScreen('academy');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onOpenColab={(id) => {
@@ -1106,6 +1527,29 @@ export default function App() {
             />
           )}
 
+          {screen === 'academy' && (
+            <AcademyScreen
+              profile={profile}
+              isAuthenticated={isAuthenticated}
+              courses={academyCourses}
+              enrollments={academyEnrollments}
+              certificates={academyCertificates}
+              colabs={enrichedColabs}
+              onRequireAuth={handleOpenSignIn}
+              onGoogleSignIn={handleGoogleSignIn}
+              onEmailSignIn={handleEmailSignIn}
+              onEnrollCourse={handleEnrollAcademyCourse}
+              onEnrollPath={handleEnrollLearningPath}
+              onToggleModuleComplete={handleToggleAcademyModule}
+              onOpenColab={(id) => handleOpenColab(id, 'problem')}
+              onSubmitColabToPipeline={handleSubmitColabToPipeline}
+              onUpdateProfilePrefs={(updates) =>
+                setProfile((prev) => ({ ...prev, ...updates }))
+              }
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+
           {screen === 'alerts' && (
             <AlertsScreen
               notifications={notifications}
@@ -1121,8 +1565,12 @@ export default function App() {
               payments={payments}
               organizations={organizations}
               onSaveProfile={handleSaveProfile}
+              onUpdateProfilePrefs={(updates) =>
+                setProfile((prev) => ({ ...prev, ...updates }))
+              }
               onOpenColab={(id) => handleOpenColab(id, 'problem')}
               onOpenWizard={() => handleNavigate('wizard')}
+              onToast={(msg) => showToast(msg)}
             />
           )}
 
@@ -1144,6 +1592,14 @@ export default function App() {
                 onOpenResourceWizard={() => handleNavigate('wizard')}
                 onMarkPayoutCompleted={handleMarkPayoutCompleted}
                 onSavePlatformConfig={handleSavePlatformConfig}
+                academyCourses={academyCourses}
+                academyEnrollments={academyEnrollments}
+                whatsappLogs={whatsappLogs}
+                whatsappBroadcasts={whatsappBroadcasts}
+                onSaveAcademyCourse={handleSaveAcademyCourse}
+                onDeleteAcademyCourse={handleDeleteAcademyCourse}
+                onUpdateColabPipeline={handleUpdateColabPipeline}
+                onToast={(msg) => showToast(msg)}
               />
             )}
 

@@ -5,7 +5,9 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  GraduationCap,
   Layers,
+  MessageSquare,
   Pin,
   Plus,
   Search,
@@ -16,6 +18,8 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AcademyCourse,
+  AcademyEnrollment,
   Colab,
   ColabStatus,
   Organization,
@@ -23,10 +27,13 @@ import type {
   PlatformConfig,
   UserProfile,
   UserRole,
+  WhatsAppBroadcast,
+  WhatsAppLog,
 } from '../types/colab';
 import { formatINR } from '../data/seedData';
 import { hasPermission } from '../lib/roles';
 import { RoleBadgeText, StatusIndicator } from './BrandPrimitives';
+import { AdminAcademyPanel } from './AdminAcademyPanel';
 
 type AdminTab =
   | 'overview'
@@ -34,6 +41,8 @@ type AdminTab =
   | 'colabs'
   | 'organizations'
   | 'payments'
+  | 'academy'
+  | 'whatsapp'
   | 'config';
 
 interface AdminDashboardProps {
@@ -67,6 +76,19 @@ interface AdminDashboardProps {
   onOpenResourceWizard: () => void;
   onMarkPayoutCompleted: (paymentId: string) => Promise<void>;
   onSavePlatformConfig: (next: PlatformConfig) => Promise<void>;
+  academyCourses?: AcademyCourse[];
+  academyEnrollments?: AcademyEnrollment[];
+  whatsappLogs?: WhatsAppLog[];
+  whatsappBroadcasts?: WhatsAppBroadcast[];
+  onSaveAcademyCourse?: (
+    course: Omit<AcademyCourse, 'id' | 'createdAt'> & { id?: string }
+  ) => Promise<void>;
+  onDeleteAcademyCourse?: (courseId: string) => Promise<void>;
+  onUpdateColabPipeline?: (
+    colabId: string,
+    status: NonNullable<Colab['academyPipelineStatus']>
+  ) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
 export function AdminDashboard({
@@ -85,6 +107,14 @@ export function AdminDashboard({
   onOpenResourceWizard,
   onMarkPayoutCompleted,
   onSavePlatformConfig,
+  academyCourses = [],
+  academyEnrollments = [],
+  whatsappLogs = [],
+  whatsappBroadcasts = [],
+  onSaveAcademyCourse,
+  onDeleteAcademyCourse,
+  onUpdateColabPipeline,
+  onToast,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [userSearch, setUserSearch] = useState('');
@@ -198,6 +228,8 @@ export function AdminDashboard({
     { id: 'colabs', label: 'Colabs', icon: SlidersHorizontal },
     { id: 'organizations', label: 'Organizations', icon: Building2 },
     { id: 'payments', label: 'Payments', icon: CreditCard },
+    { id: 'academy', label: 'Academy', icon: GraduationCap, superOnly: true },
+    { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare, superOnly: true },
     { id: 'config', label: 'Platform Config', icon: Settings, superOnly: true },
   ];
 
@@ -747,6 +779,30 @@ export function AdminDashboard({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: ACADEMY & WHATSAPP CONTROL CENTER */}
+      {(activeTab === 'academy' || activeTab === 'whatsapp') && isSuper && (
+        <AdminAcademyPanel
+          mode={activeTab}
+          currentUser={currentUser}
+          users={users}
+          colabs={colabs}
+          courses={academyCourses}
+          enrollments={academyEnrollments}
+          whatsappLogs={whatsappLogs}
+          whatsappBroadcasts={whatsappBroadcasts}
+          onSaveCourse={async (course) => {
+            if (onSaveAcademyCourse) await onSaveAcademyCourse(course);
+          }}
+          onDeleteCourse={async (id) => {
+            if (onDeleteAcademyCourse) await onDeleteAcademyCourse(id);
+          }}
+          onUpdateColabPipeline={async (id, status) => {
+            if (onUpdateColabPipeline) await onUpdateColabPipeline(id, status);
+          }}
+          onToast={(msg) => onToast?.(msg)}
+        />
       )}
 
       {/* TAB: PLATFORM CONFIG */}

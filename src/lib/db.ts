@@ -18,6 +18,10 @@ import {
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
 import type {
+  AcademyCourse,
+  AcademyEnrollment,
+  AcademyCertificate,
+  AcademyModule,
   AIDepth,
   AIEngineId,
   AIOutputType,
@@ -35,6 +39,8 @@ import type {
   PlatformConfig,
   UserProfile,
   UserRole,
+  WhatsAppBroadcast,
+  WhatsAppLog,
 } from '../types/colab';
 import {
   computeDaysLeftLabel,
@@ -43,6 +49,8 @@ import {
   INITIAL_ORGANIZATIONS,
   SEED_USERS_DIRECTORY,
 } from '../data/seedData';
+import { INITIAL_ACADEMY_COURSES } from '../data/academyData';
+import { formatPhone } from './whatsapp';
 import { calculateFees } from './payments';
 
 const SUPERADMIN_EMAILS = ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
@@ -210,6 +218,12 @@ export async function ensureUserProfile(
         baseCreated: 0,
         baseSolved: 0,
         baseEarned: Number(pd.availableBalance ?? 0),
+        phone: typeof pd.phone === 'string' ? pd.phone : undefined,
+        whatsappOptIn: Boolean(pd.whatsappOptIn ?? d.whatsappOptIn ?? false),
+        notifyNewColabs: pd.notifyNewColabs !== false,
+        notifyHypotheses: pd.notifyHypotheses !== false,
+        notifyAwards: pd.notifyAwards !== false,
+        notifyAcademy: pd.notifyAcademy !== false,
       },
     };
   } catch (error) {
@@ -448,6 +462,8 @@ export function listenToColabs(
               : undefined,
           disputeNotes:
             typeof d.disputeNotes === 'string' ? d.disputeNotes : undefined,
+          academyPipelineStatus:
+            (d.academyPipelineStatus as Colab['academyPipelineStatus']) ?? 'None',
           hypotheses: [],
           insights: [],
           deliverables: [],
@@ -1196,6 +1212,7 @@ export function listenToAllUsersForAdmin(
           baseCreated: 0,
           baseSolved: 0,
           baseEarned: 0,
+          whatsappOptIn: Boolean(d.whatsappOptIn ?? false),
         };
       });
       callback(list);
@@ -1299,6 +1316,7 @@ export async function adminUpdateColab(
     status: ColabStatus;
     featured: boolean;
     disputeNotes: string;
+    academyPipelineStatus: Colab['academyPipelineStatus'];
   }>
 ): Promise<void> {
   try {
@@ -1351,4 +1369,614 @@ export async function joinInternationalPaymentWaitlist(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+// ==================== SUNMEDX ACADEMY ====================
+
+export async function seedAcademyCoursesIfEmpty(userRole: UserRole): Promise<void> {
+  if (userRole !== 'superadmin') return;
+  try {
+    const existing = await getDocs(collection(db, 'academy_courses'));
+    if (!existing.empty) return;
+    const batch = writeBatch(db);
+    for (const c of INITIAL_ACADEMY_COURSES) {
+      batch.set(doc(db, 'academy_courses', c.id), {
+        title: c.title,
+        domain: c.domain,
+        description: c.description,
+        price: c.price,
+        isFree: c.isFree,
+        moduleCount: c.moduleCount,
+        duration: c.duration,
+        difficulty: c.difficulty,
+        instructorName: c.instructorName,
+        instructorCredential: c.instructorCredential,
+        instructorLinkedin: c.instructorLinkedin ?? '',
+        graphyEmbedUrl: c.graphyEmbedUrl ?? '',
+        originColabId: c.originColabId ?? '',
+        originColabTitle: c.originColabTitle ?? '',
+        badge: c.badge ?? '',
+        enrolledCount: c.enrolledCount,
+        rating: c.rating,
+        published: c.published,
+        featured: Boolean(c.featured),
+        modules: c.modules,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'academy_courses');
+  }
+}
+
+function mapCourseDoc(id: string, d: Record<string, unknown>): AcademyCourse {
+  return {
+    id,
+    title: String(d.title ?? ''),
+    domain: String(d.domain ?? 'Biomedical Maintenance'),
+    description: String(d.description ?? ''),
+    price: Number(d.price ?? 0),
+    isFree: Boolean(d.isFree ?? Number(d.price ?? 0) === 0),
+    moduleCount: Number(d.moduleCount ?? 1),
+    duration: String(d.duration ?? '45 mins'),
+    difficulty: (d.difficulty as AcademyCourse['difficulty']) ?? 'Intermediate',
+    instructorName: String(d.instructorName ?? 'SunMedX Faculty'),
+    instructorCredential: String(d.instructorCredential ?? 'Clinical Biomedical Specialist'),
+    instructorLinkedin:
+      typeof d.instructorLinkedin === 'string' && d.instructorLinkedin
+        ? d.instructorLinkedin
+        : undefined,
+    graphyEmbedUrl:
+      typeof d.graphyEmbedUrl === 'string' && d.graphyEmbedUrl
+        ? d.graphyEmbedUrl
+        : undefined,
+    originColabId:
+      typeof d.originColabId === 'string' && d.originColabId
+        ? d.originColabId
+        : undefined,
+    originColabTitle:
+      typeof d.originColabTitle === 'string' && d.originColabTitle
+        ? d.originColabTitle
+        : undefined,
+    badge: (d.badge as AcademyCourse['badge']) ?? '',
+    enrolledCount: Number(d.enrolledCount ?? 0),
+    rating: Number(d.rating ?? 4.8),
+    published: Boolean(d.published ?? true),
+    featured: Boolean(d.featured ?? false),
+    modules: Array.isArray(d.modules) ? (d.modules as AcademyModule[]) : [],
+    createdAt: formatTimestamp(d.createdAt),
+  };
+}
+
+export function listenToAcademyCourses(
+  userRole: UserRole,
+  callback: (courses: AcademyCourse[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'academy_courses');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('published', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        callback(INITIAL_ACADEMY_COURSES);
+        return;
+      }
+      const list = snap.docs.map((dSnap) =>
+        mapCourseDoc(dSnap.id, dSnap.data() as Record<string, unknown>)
+      );
+      list.sort(
+        (a, b) =>
+          Number(Boolean(b.featured)) - Number(Boolean(a.featured)) ||
+          b.enrolledCount - a.enrolledCount
+      );
+      callback(list);
+    },
+    () => {
+      callback(INITIAL_ACADEMY_COURSES);
+    }
+  );
+}
+
+export async function saveAcademyCourse(
+  course: Omit<AcademyCourse, 'id' | 'createdAt'> & { id?: string }
+): Promise<string> {
+  const id =
+    course.id && /^[a-zA-Z0-9_-]+$/.test(course.id)
+      ? course.id
+      : `course_${Date.now()}`;
+  const path = `academy_courses/${id}`;
+  try {
+    const existing = await getDoc(doc(db, 'academy_courses', id));
+    const payload = {
+      title: course.title.trim().slice(0, 160),
+      domain: course.domain.trim().slice(0, 80),
+      description: course.description.trim().slice(0, 3000),
+      price: course.isFree ? 0 : Math.max(0, Math.round(course.price)),
+      isFree: course.isFree || course.price === 0,
+      moduleCount: Math.max(1, Math.min(50, course.modules.length || course.moduleCount)),
+      duration: (course.duration || '45 mins').slice(0, 40),
+      difficulty: course.difficulty,
+      instructorName: (course.instructorName || 'SunMedX Faculty').slice(0, 100),
+      instructorCredential: (course.instructorCredential || 'Biomedical Specialist').slice(0, 160),
+      instructorLinkedin: (course.instructorLinkedin || '').slice(0, 300),
+      graphyEmbedUrl: (course.graphyEmbedUrl || '').slice(0, 600),
+      originColabId: (course.originColabId || '').slice(0, 128),
+      originColabTitle: (course.originColabTitle || '').slice(0, 160),
+      badge: course.badge || '',
+      enrolledCount: Number(course.enrolledCount ?? 0),
+      rating: Number(course.rating ?? 4.8),
+      published: Boolean(course.published),
+      featured: Boolean(course.featured),
+      modules: course.modules.slice(0, 30),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existing.exists()) {
+      await updateDoc(doc(db, 'academy_courses', id), payload);
+    } else {
+      await setDoc(doc(db, 'academy_courses', id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    if (course.originColabId && course.published) {
+      try {
+        await updateDoc(doc(db, 'colabs', course.originColabId), {
+          academyPipelineStatus: 'Published',
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // origin colab may be a static seed id not yet in Firestore
+      }
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAcademyCourse(courseId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'academy_courses', courseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `academy_courses/${courseId}`);
+  }
+}
+
+export function listenToUserEnrollments(
+  uid: string,
+  userRole: UserRole,
+  callback: (enrollments: AcademyEnrollment[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'academy_enrollments');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: AcademyEnrollment[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          userId: String(d.userId ?? ''),
+          userName: String(d.userName ?? ''),
+          courseId: String(d.courseId ?? ''),
+          courseTitle: String(d.courseTitle ?? ''),
+          domain: String(d.domain ?? ''),
+          pricePaid: Number(d.pricePaid ?? 0),
+          paymentMethod:
+            (d.paymentMethod as AcademyEnrollment['paymentMethod']) ?? 'free',
+          paymentRef: typeof d.paymentRef === 'string' ? d.paymentRef : undefined,
+          completedModules: Array.isArray(d.completedModules)
+            ? (d.completedModules as string[])
+            : [],
+          progressPercent: Number(d.progressPercent ?? 0),
+          status: (d.status as AcademyEnrollment['status']) ?? 'active',
+          enrolledAt: formatTimestamp(d.enrolledAt),
+        };
+      });
+      callback(items);
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, 'academy_enrollments')
+  );
+}
+
+export async function enrollInAcademyCourse(params: {
+  profile: UserProfile;
+  course: AcademyCourse;
+  paymentMethod: AcademyEnrollment['paymentMethod'];
+  pricePaid: number;
+  paymentRef?: string;
+}): Promise<AcademyEnrollment> {
+  const enrollmentId = `${params.profile.uid}_${params.course.id}`;
+  const path = `academy_enrollments/${enrollmentId}`;
+  try {
+    const courseRef = doc(db, 'academy_courses', params.course.id);
+    const courseSnap = await getDoc(courseRef);
+    const enrollRef = doc(db, 'academy_enrollments', enrollmentId);
+    const enrollSnap = await getDoc(enrollRef);
+
+    if (enrollSnap.exists()) {
+      const d = enrollSnap.data();
+      return {
+        id: enrollSnap.id,
+        userId: String(d.userId ?? params.profile.uid),
+        userName: String(d.userName ?? params.profile.name),
+        courseId: params.course.id,
+        courseTitle: params.course.title,
+        domain: params.course.domain,
+        pricePaid: Number(d.pricePaid ?? params.pricePaid),
+        paymentMethod:
+          (d.paymentMethod as AcademyEnrollment['paymentMethod']) ??
+          params.paymentMethod,
+        paymentRef: typeof d.paymentRef === 'string' ? d.paymentRef : undefined,
+        completedModules: Array.isArray(d.completedModules)
+          ? (d.completedModules as string[])
+          : [],
+        progressPercent: Number(d.progressPercent ?? 0),
+        status: (d.status as AcademyEnrollment['status']) ?? 'active',
+        enrolledAt: formatTimestamp(d.enrolledAt),
+      };
+    }
+
+    const batch = writeBatch(db);
+    if (!courseSnap.exists() && params.profile.role === 'superadmin') {
+      batch.set(courseRef, {
+        title: params.course.title,
+        domain: params.course.domain,
+        description: params.course.description,
+        price: params.course.price,
+        isFree: params.course.isFree,
+        moduleCount: params.course.moduleCount,
+        duration: params.course.duration,
+        difficulty: params.course.difficulty,
+        instructorName: params.course.instructorName,
+        instructorCredential: params.course.instructorCredential,
+        instructorLinkedin: params.course.instructorLinkedin ?? '',
+        graphyEmbedUrl: params.course.graphyEmbedUrl ?? '',
+        originColabId: params.course.originColabId ?? '',
+        originColabTitle: params.course.originColabTitle ?? '',
+        badge: params.course.badge ?? '',
+        enrolledCount: params.course.enrolledCount + 1,
+        rating: params.course.rating,
+        published: true,
+        featured: Boolean(params.course.featured),
+        modules: params.course.modules,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (courseSnap.exists()) {
+      const currentEnrolled = Number(courseSnap.data().enrolledCount ?? 0);
+      batch.update(courseRef, {
+        enrolledCount: currentEnrolled + 1,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(enrollRef, {
+      userId: params.profile.uid,
+      userName: params.profile.name.slice(0, 100),
+      courseId: params.course.id,
+      courseTitle: params.course.title.slice(0, 160),
+      domain: params.course.domain.slice(0, 80),
+      pricePaid: Math.max(0, Math.round(params.pricePaid)),
+      paymentMethod: params.paymentMethod,
+      paymentRef: (params.paymentRef || '').slice(0, 140),
+      completedModules: [],
+      progressPercent: 0,
+      status: 'active',
+      enrolledAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      id: enrollmentId,
+      userId: params.profile.uid,
+      userName: params.profile.name,
+      courseId: params.course.id,
+      courseTitle: params.course.title,
+      domain: params.course.domain,
+      pricePaid: params.pricePaid,
+      paymentMethod: params.paymentMethod,
+      paymentRef: params.paymentRef,
+      completedModules: [],
+      progressPercent: 0,
+      status: 'active',
+      enrolledAt: 'Just now',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateEnrollmentProgress(params: {
+  profile: UserProfile;
+  course: AcademyCourse;
+  enrollment: AcademyEnrollment;
+  moduleId: string;
+  completed: boolean;
+}): Promise<{ progressPercent: number; certificateIssued?: AcademyCertificate }> {
+  const path = `academy_enrollments/${params.enrollment.id}`;
+  try {
+    const existingSet = new Set(params.enrollment.completedModules);
+    if (params.completed) {
+      existingSet.add(params.moduleId);
+    } else {
+      existingSet.delete(params.moduleId);
+    }
+    const completedModules = Array.from(existingSet);
+    const total = Math.max(1, params.course.modules.length || params.course.moduleCount);
+    const progressPercent = Math.min(
+      100,
+      Math.round((completedModules.length / total) * 100)
+    );
+    const nextStatus = progressPercent >= 100 ? 'completed' : 'active';
+
+    await updateDoc(doc(db, 'academy_enrollments', params.enrollment.id), {
+      completedModules,
+      progressPercent,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+
+    let certificateIssued: AcademyCertificate | undefined;
+    if (progressPercent >= 100) {
+      const certId = `cert_${params.profile.uid}_${params.course.id}`;
+      const certSnap = await getDoc(doc(db, 'academy_certificates', certId));
+      if (!certSnap.exists()) {
+        await setDoc(doc(db, 'academy_certificates', certId), {
+          userId: params.profile.uid,
+          userName: params.profile.name.slice(0, 100),
+          courseId: params.course.id,
+          courseTitle: params.course.title.slice(0, 160),
+          domain: params.course.domain.slice(0, 80),
+          instructorName: params.course.instructorName.slice(0, 100),
+          issuedAt: serverTimestamp(),
+        });
+        certificateIssued = {
+          id: certId,
+          userId: params.profile.uid,
+          userName: params.profile.name,
+          courseId: params.course.id,
+          courseTitle: params.course.title,
+          domain: params.course.domain,
+          instructorName: params.course.instructorName,
+          issuedAt: 'Just now',
+        };
+      }
+    }
+
+    return { progressPercent, certificateIssued };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function listenToUserCertificates(
+  uid: string,
+  userRole: UserRole,
+  callback: (certs: AcademyCertificate[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'academy_certificates');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: AcademyCertificate[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          userId: String(d.userId ?? ''),
+          userName: String(d.userName ?? ''),
+          courseId: String(d.courseId ?? ''),
+          courseTitle: String(d.courseTitle ?? ''),
+          domain: String(d.domain ?? ''),
+          instructorName: String(d.instructorName ?? ''),
+          issuedAt: formatTimestamp(d.issuedAt),
+        };
+      });
+      callback(items);
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, 'academy_certificates')
+  );
+}
+
+// ==================== WHATSAPP PREFERENCES & LOGS ====================
+
+export async function saveWhatsAppPreferences(
+  uid: string,
+  prefs: {
+    phone: string;
+    whatsappOptIn: boolean;
+    notifyNewColabs: boolean;
+    notifyHypotheses: boolean;
+    notifyAwards: boolean;
+    notifyAcademy: boolean;
+  }
+): Promise<void> {
+  const formatted = formatPhone(prefs.phone) || prefs.phone.trim();
+  const privPath = `users/${uid}/private/info`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+      phone: formatted.slice(0, 24),
+      whatsappOptIn: prefs.whatsappOptIn,
+      notifyNewColabs: prefs.notifyNewColabs,
+      notifyHypotheses: prefs.notifyHypotheses,
+      notifyAwards: prefs.notifyAwards,
+      notifyAcademy: prefs.notifyAcademy,
+      whatsappOptInDate: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await updateDoc(doc(db, 'users', uid), {
+      whatsappOptIn: prefs.whatsappOptIn,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, privPath);
+  }
+}
+
+export async function logWhatsAppEvent(params: {
+  template: string;
+  actorId: string;
+  userId?: string;
+  userName?: string;
+  status: WhatsAppLog['status'];
+  error?: string;
+  preview: string;
+  colabId?: string;
+  courseId?: string;
+}): Promise<void> {
+  const logId = `wa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    await setDoc(doc(db, 'whatsapp_logs', logId), {
+      template: params.template.slice(0, 80),
+      actorId: params.actorId,
+      userId: (params.userId || '').slice(0, 128),
+      userName: (params.userName || '').slice(0, 100),
+      status: params.status,
+      error: (params.error || '').slice(0, 300),
+      preview: params.preview.slice(0, 320),
+      colabId: (params.colabId || '').slice(0, 128),
+      courseId: (params.courseId || '').slice(0, 128),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal audit logging failure
+  }
+}
+
+export function listenToWhatsAppLogs(
+  uid: string,
+  userRole: UserRole,
+  callback: (logs: WhatsAppLog[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'whatsapp_logs');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('actorId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: WhatsAppLog[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          template: String(d.template ?? ''),
+          actorId: String(d.actorId ?? ''),
+          userId: typeof d.userId === 'string' && d.userId ? d.userId : undefined,
+          userName:
+            typeof d.userName === 'string' && d.userName ? d.userName : undefined,
+          status: (d.status as WhatsAppLog['status']) ?? 'queued',
+          error: typeof d.error === 'string' && d.error ? d.error : undefined,
+          preview: String(d.preview ?? ''),
+          colabId: typeof d.colabId === 'string' && d.colabId ? d.colabId : undefined,
+          courseId:
+            typeof d.courseId === 'string' && d.courseId ? d.courseId : undefined,
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      list.sort((a, b) => b.id.localeCompare(a.id));
+      callback(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'whatsapp_logs')
+  );
+}
+
+export function listenToWhatsAppBroadcasts(
+  userRole: UserRole,
+  callback: (broadcasts: WhatsAppBroadcast[]) => void
+): Unsubscribe {
+  if (userRole !== 'superadmin') {
+    callback([]);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'whatsapp_broadcasts'),
+    (snap) => {
+      const items: WhatsAppBroadcast[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          message: String(d.message ?? ''),
+          targetGroup: String(d.targetGroup ?? 'all'),
+          recipientCount: Number(d.recipientCount ?? 0),
+          sentCount: Number(d.sentCount ?? 0),
+          failedCount: Number(d.failedCount ?? 0),
+          senderId: String(d.senderId ?? ''),
+          senderName: String(d.senderName ?? 'Super Admin'),
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      callback(items);
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, 'whatsapp_broadcasts')
+  );
+}
+
+export async function logWhatsAppBroadcast(params: {
+  message: string;
+  targetGroup: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  senderId: string;
+  senderName: string;
+}): Promise<void> {
+  const id = `bc_${Date.now()}`;
+  try {
+    await setDoc(doc(db, 'whatsapp_broadcasts', id), {
+      message: params.message.slice(0, 500),
+      targetGroup: params.targetGroup.slice(0, 100),
+      recipientCount: params.recipientCount,
+      sentCount: params.sentCount,
+      failedCount: params.failedCount,
+      senderId: params.senderId,
+      senderName: params.senderName.slice(0, 100),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `whatsapp_broadcasts/${id}`);
+  }
+}
+
+export async function fetchOptedInPhonesForAdmin(
+  targetUids: string[]
+): Promise<string[]> {
+  const phones: string[] = [];
+  for (const uid of targetUids) {
+    try {
+      const privSnap = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+      if (privSnap.exists()) {
+        const d = privSnap.data();
+        if (d.whatsappOptIn && typeof d.phone === 'string') {
+          const formatted = formatPhone(d.phone);
+          if (formatted) phones.push(formatted);
+        }
+      }
+    } catch {
+      // skip inaccessible private doc
+    }
+  }
+  return Array.from(new Set(phones));
+}
+
 

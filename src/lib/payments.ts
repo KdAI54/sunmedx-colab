@@ -224,6 +224,32 @@ export async function launchRazorpayCheckout(
   rzp.open();
 }
 
+export function isRazorpayConfigured(): boolean {
+  const key = PAYMENT_CONFIG.india.key;
+  return Boolean(key && key.startsWith('rzp_'));
+}
+
+export function openRazorpayCheckout(opts: {
+  amountInr: number;
+  title: string;
+  description: string;
+  userName: string;
+  userEmail: string;
+}): Promise<{ success: boolean; paymentId?: string; error?: string }> {
+  return new Promise((resolve) => {
+    void launchRazorpayCheckout({
+      colabTitle: opts.title,
+      amountInr: opts.amountInr,
+      ownerName: opts.userName,
+      ownerEmail: opts.userEmail,
+      onSuccess: (paymentId) => resolve({ success: true, paymentId }),
+      onFallbackTestCheckout: () =>
+        resolve({ success: true, paymentId: `smxa_test_${Date.now()}` }),
+      onFailure: (message) => resolve({ success: false, error: message }),
+    });
+  });
+}
+
 export async function initiateStripePayment(opts: {
   amountUsd: number;
   colabTitle: string;

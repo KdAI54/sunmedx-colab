@@ -13,6 +13,7 @@ import {
   LogOut,
   WifiOff,
   Megaphone,
+  GraduationCap,
 } from 'lucide-react';
 import type {
   PlatformConfig,
@@ -65,6 +66,7 @@ export function AppShell({
   }> = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'create', label: 'New Colab', icon: PlusCircle },
+    { id: 'academy', label: 'Academy', icon: GraduationCap },
     {
       id: 'alerts',
       label: 'Alerts',
@@ -118,7 +120,9 @@ export function AppShell({
                 onClick={() => onNavigate(item.id)}
                 className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg flex items-center justify-between text-sm font-medium transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#06B6D4]/15 text-[#06B6D4] font-semibold'
+                    ? item.id === 'academy'
+                      ? 'bg-[#7C3AED]/20 text-[#C4B5FD] font-semibold'
+                      : 'bg-[#06B6D4]/15 text-[#06B6D4] font-semibold'
                     : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
                 }`}
               >
@@ -342,7 +346,7 @@ export function AppShell({
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 items-center px-1"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -354,7 +358,9 @@ export function AppShell({
               onClick={() => onNavigate(item.id)}
               className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                 active
-                  ? 'text-[#0891B2] dark:text-[#06B6D4] font-semibold'
+                  ? item.id === 'academy'
+                    ? 'text-[#7C3AED] dark:text-[#C4B5FD] font-semibold'
+                    : 'text-[#0891B2] dark:text-[#06B6D4] font-semibold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >

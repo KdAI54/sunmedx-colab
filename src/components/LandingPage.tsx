@@ -23,6 +23,7 @@ import {
   Stethoscope,
   Activity,
   Sparkles,
+  GraduationCap,
 } from 'lucide-react';
 import type { Colab } from '../types/colab';
 import { formatINR } from '../data/seedData';
@@ -56,6 +57,7 @@ interface LandingPageProps {
   onResetPassword: (email: string) => Promise<void>;
   onExploreColabs: () => void;
   onOpenColab: (colabId: string) => void;
+  onOpenAcademy?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -142,6 +144,7 @@ export function LandingPage({
   onResetPassword,
   onExploreColabs,
   onOpenColab,
+  onOpenAcademy,
   onToast,
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
@@ -300,6 +303,14 @@ export function LandingPage({
       desc: 'Community biomedical challenges & ⊕ Colab recognition',
       icon: Activity,
       current: true,
+      isAcademy: false,
+    },
+    {
+      name: 'SunMedX Academy',
+      desc: 'Biomedical certification courses & solved-Colab field training',
+      icon: GraduationCap,
+      current: false,
+      isAcademy: true,
     },
   ];
 
@@ -377,6 +388,16 @@ export function LandingPage({
             >
               Explore Colabs
             </button>
+            {onOpenAcademy && (
+              <button
+                type="button"
+                onClick={onOpenAcademy}
+                className="inline-flex items-center gap-1 hover:text-[#7C3AED] dark:hover:text-[#C4B5FD] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-[#7C3AED]" />
+                <span>Academy</span>
+              </button>
+            )}
             <a
               href="#how-it-works"
               className="hover:text-[#06B6D4] transition-colors whitespace-nowrap"
@@ -506,6 +527,19 @@ export function LandingPage({
                 >
                   Explore Colabs
                 </button>
+                {onOpenAcademy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenAcademy();
+                    }}
+                    className="px-3 py-2.5 rounded-lg hover:bg-[#EDE9FE]/50 dark:hover:bg-[#7C3AED]/15 text-left text-[#7C3AED] dark:text-[#C4B5FD] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <GraduationCap className="w-4 h-4" />
+                    <span>SunMedX Academy</span>
+                  </button>
+                )}
                 <a
                   href="#how-it-works"
                   onClick={() => setMobileMenuOpen(false)}
@@ -1327,6 +1361,8 @@ export function LandingPage({
                   className={`rounded-xl p-5 border transition-colors ${
                     item.current
                       ? 'bg-white dark:bg-[#111827] border-[#06B6D4] ring-1 ring-[#06B6D4]/30'
+                      : item.isAcademy
+                      ? 'bg-white dark:bg-[#111827] border-[#7C3AED]/40 ring-1 ring-[#7C3AED]/20'
                       : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800'
                   }`}
                 >
@@ -1335,6 +1371,8 @@ export function LandingPage({
                       className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
                         item.current
                           ? 'bg-[#06B6D4]/15 text-[#0891B2] dark:text-[#06B6D4]'
+                          : item.isAcademy
+                          ? 'bg-[#EDE9FE] dark:bg-[#7C3AED]/20 text-[#7C3AED] dark:text-[#C4B5FD]'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                       }`}
                     >
@@ -1344,6 +1382,15 @@ export function LandingPage({
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[#0891B2] dark:text-[#06B6D4]">
                         You are here
                       </span>
+                    )}
+                    {item.isAcademy && onOpenAcademy && (
+                      <button
+                        type="button"
+                        onClick={onOpenAcademy}
+                        className="text-[11px] font-bold text-[#7C3AED] dark:text-[#C4B5FD] hover:underline cursor-pointer"
+                      >
+                        Open Academy →
+                      </button>
                     )}
                   </div>
                   <h3 className="mt-4 font-display text-base font-bold text-slate-900 dark:text-white">
@@ -1467,6 +1514,17 @@ export function LandingPage({
                     Explore Colabs
                   </button>
                 </li>
+                {onOpenAcademy && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={onOpenAcademy}
+                      className="hover:text-[#C4B5FD] transition-colors cursor-pointer"
+                    >
+                      SunMedX Academy
+                    </button>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"

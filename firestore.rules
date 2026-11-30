@@ -95,7 +95,7 @@ service cloud.firestore {
           'uid', 'name', 'title', 'location', 'institution', 'role', 'status',
           'orgId', 'reputation', 'reputationScore', 'specializations',
           'yearsExperience', 'bio', 'photoUrl', 'onboardingCompleted',
-          'createdAt', 'updatedAt'
+          'whatsappOptIn', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.name, 2, 100) &&
@@ -111,21 +111,30 @@ service cloud.firestore {
         (!('yearsExperience' in data) || isValidString(data.yearsExperience, 0, 32)) &&
         (!('bio' in data) || isValidString(data.bio, 0, 500)) &&
         (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500)) &&
-        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool);
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool);
     }
 
     function isValidUserPrivate(data) {
       return data.keys().hasAll(['uid', 'email']) &&
         data.keys().hasOnly([
           'uid', 'email', 'payoutUpiOrAccount', 'availableBalance',
-          'pendingPayouts', 'totalWithdrawn', 'updatedAt'
+          'pendingPayouts', 'totalWithdrawn', 'phone', 'whatsappOptIn',
+          'notifyNewColabs', 'notifyHypotheses', 'notifyAwards',
+          'notifyAcademy', 'whatsappOptInDate', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.email, 3, 160) &&
         (!('payoutUpiOrAccount' in data) || isValidString(data.payoutUpiOrAccount, 0, 160)) &&
         (!('availableBalance' in data) || (data.availableBalance is number && data.availableBalance >= 0)) &&
         (!('pendingPayouts' in data) || (data.pendingPayouts is number && data.pendingPayouts >= 0)) &&
-        (!('totalWithdrawn' in data) || (data.totalWithdrawn is number && data.totalWithdrawn >= 0));
+        (!('totalWithdrawn' in data) || (data.totalWithdrawn is number && data.totalWithdrawn >= 0)) &&
+        (!('phone' in data) || isValidString(data.phone, 0, 24)) &&
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+        (!('notifyNewColabs' in data) || data.notifyNewColabs is bool) &&
+        (!('notifyHypotheses' in data) || data.notifyHypotheses is bool) &&
+        (!('notifyAwards' in data) || data.notifyAwards is bool) &&
+        (!('notifyAcademy' in data) || data.notifyAcademy is bool);
     }
 
     function isValidColab(data) {
@@ -139,7 +148,8 @@ service cloud.firestore {
         'allowTeamCollaboration', 'requireNda', 'featured', 'ownerId',
         'ownerName', 'ownerRole', 'ownerInstitution', 'orgId',
         'contributorsCount', 'contributorInitials', 'attachmentName',
-        'attachmentSize', 'attachmentUrl', 'disputeNotes', 'createdAt', 'updatedAt'
+        'attachmentSize', 'attachmentUrl', 'disputeNotes',
+        'academyPipelineStatus', 'createdAt', 'updatedAt'
       ]) &&
       isValidString(data.title, 5, 120) &&
       isValidColabDomain(data.domain) &&
@@ -163,7 +173,8 @@ service cloud.firestore {
       (!('attachmentName' in data) || isValidString(data.attachmentName, 0, 200)) &&
       (!('attachmentSize' in data) || isValidString(data.attachmentSize, 0, 40)) &&
       (!('attachmentUrl' in data) || isValidString(data.attachmentUrl, 0, 500)) &&
-      (!('disputeNotes' in data) || isValidString(data.disputeNotes, 0, 1000));
+      (!('disputeNotes' in data) || isValidString(data.disputeNotes, 0, 1000)) &&
+      (!('academyPipelineStatus' in data) || data.academyPipelineStatus in ['None', 'Under Review', 'Approved', 'In Production', 'Published']);
     }
 
     function isValidHypothesis(data, colabId) {
@@ -303,6 +314,106 @@ service cloud.firestore {
         (!('source' in data) || data.source in ['landing', 'create_colab', 'modal']);
     }
 
+    function isValidAcademyCourse(data) {
+      return data.keys().hasAll([
+        'title', 'domain', 'description', 'price', 'isFree', 'moduleCount', 'difficulty', 'published'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'domain', 'description', 'price', 'isFree', 'moduleCount',
+        'duration', 'difficulty', 'instructorName', 'instructorCredential',
+        'instructorLinkedin', 'graphyEmbedUrl', 'originColabId',
+        'originColabTitle', 'badge', 'enrolledCount', 'rating',
+        'published', 'featured', 'modules', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidString(data.title, 4, 160) &&
+      isValidString(data.domain, 2, 80) &&
+      isValidString(data.description, 10, 3000) &&
+      data.price is number && data.price >= 0 && data.price <= 200000 &&
+      data.isFree is bool &&
+      data.moduleCount is number && data.moduleCount >= 1 && data.moduleCount <= 50 &&
+      (!('duration' in data) || isValidString(data.duration, 0, 40)) &&
+      data.difficulty in ['Beginner', 'Intermediate', 'Advanced'] &&
+      (!('instructorName' in data) || isValidString(data.instructorName, 0, 100)) &&
+      (!('instructorCredential' in data) || isValidString(data.instructorCredential, 0, 160)) &&
+      (!('instructorLinkedin' in data) || isValidString(data.instructorLinkedin, 0, 300)) &&
+      (!('graphyEmbedUrl' in data) || isValidString(data.graphyEmbedUrl, 0, 600)) &&
+      (!('originColabId' in data) || isValidString(data.originColabId, 0, 128)) &&
+      (!('originColabTitle' in data) || isValidString(data.originColabTitle, 0, 160)) &&
+      (!('badge' in data) || data.badge in ['', 'NEW', 'POPULAR', 'FEATURED']) &&
+      (!('enrolledCount' in data) || (data.enrolledCount is number && data.enrolledCount >= 0 && data.enrolledCount <= 1000000)) &&
+      (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+      data.published is bool &&
+      (!('featured' in data) || data.featured is bool) &&
+      (!('modules' in data) || (data.modules is list && data.modules.size() <= 30 && (data.modules.size() == 0 || data.modules[0] is map)));
+    }
+
+    function isValidAcademyEnrollment(data) {
+      return data.keys().hasAll([
+        'userId', 'courseId', 'courseTitle', 'pricePaid', 'paymentMethod', 'progressPercent', 'status'
+      ]) &&
+      data.keys().hasOnly([
+        'userId', 'userName', 'courseId', 'courseTitle', 'domain', 'pricePaid',
+        'paymentMethod', 'paymentRef', 'completedModules', 'progressPercent',
+        'status', 'enrolledAt', 'updatedAt'
+      ]) &&
+      isValidId(data.userId) &&
+      (!('userName' in data) || isValidString(data.userName, 0, 100)) &&
+      isValidId(data.courseId) &&
+      isValidString(data.courseTitle, 2, 160) &&
+      (!('domain' in data) || isValidString(data.domain, 0, 80)) &&
+      data.pricePaid is number && data.pricePaid >= 0 && data.pricePaid <= 200000 &&
+      data.paymentMethod in ['free', 'razorpay', 'colab_unlock', 'path_bundle'] &&
+      (!('paymentRef' in data) || isValidString(data.paymentRef, 0, 140)) &&
+      (!('completedModules' in data) || (data.completedModules is list && data.completedModules.size() <= 30 && (data.completedModules.size() == 0 || data.completedModules[0] is string))) &&
+      data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+      data.status in ['active', 'completed'];
+    }
+
+    function isValidAcademyCertificate(data) {
+      return data.keys().hasAll(['userId', 'userName', 'courseId', 'courseTitle', 'issuedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'courseId', 'courseTitle', 'domain', 'instructorName', 'issuedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidString(data.userName, 2, 100) &&
+        isValidId(data.courseId) &&
+        isValidString(data.courseTitle, 2, 160) &&
+        (!('domain' in data) || isValidString(data.domain, 0, 80)) &&
+        (!('instructorName' in data) || isValidString(data.instructorName, 0, 100));
+    }
+
+    function isValidWhatsAppLog(data) {
+      return data.keys().hasAll(['template', 'actorId', 'status', 'preview', 'createdAt']) &&
+        data.keys().hasOnly([
+          'template', 'userId', 'userName', 'actorId', 'status',
+          'error', 'preview', 'colabId', 'courseId', 'createdAt'
+        ]) &&
+        isValidString(data.template, 2, 80) &&
+        (!('userId' in data) || isValidString(data.userId, 0, 128)) &&
+        (!('userName' in data) || isValidString(data.userName, 0, 100)) &&
+        isValidId(data.actorId) &&
+        data.status in ['sent', 'failed', 'queued', 'skipped'] &&
+        (!('error' in data) || isValidString(data.error, 0, 300)) &&
+        isValidString(data.preview, 1, 320) &&
+        (!('colabId' in data) || isValidString(data.colabId, 0, 128)) &&
+        (!('courseId' in data) || isValidString(data.courseId, 0, 128));
+    }
+
+    function isValidWhatsAppBroadcast(data) {
+      return data.keys().hasAll(['message', 'targetGroup', 'recipientCount', 'senderId', 'createdAt']) &&
+        data.keys().hasOnly([
+          'message', 'targetGroup', 'recipientCount', 'sentCount',
+          'failedCount', 'senderId', 'senderName', 'createdAt'
+        ]) &&
+        isValidString(data.message, 2, 500) &&
+        isValidString(data.targetGroup, 2, 100) &&
+        data.recipientCount is number && data.recipientCount >= 0 && data.recipientCount <= 100000 &&
+        (!('sentCount' in data) || (data.sentCount is number && data.sentCount >= 0)) &&
+        (!('failedCount' in data) || (data.failedCount is number && data.failedCount >= 0)) &&
+        isValidId(data.senderId) &&
+        (!('senderName' in data) || isValidString(data.senderName, 0, 100));
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Users (Public Profile vs Private PII Split Collection)
@@ -336,13 +447,13 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'title', 'location', 'institution', 'orgId',
               'role', 'specializations', 'yearsExperience', 'bio', 'photoUrl',
-              'onboardingCompleted', 'updatedAt'
+              'onboardingCompleted', 'whatsappOptIn', 'updatedAt'
             ])
           )
         );
       allow delete: if isValidId(userId) && isSuperAdmin();
 
-      // PII-isolated private subcollection (email, UPI/bank, wallet balances)
+      // PII-isolated private subcollection (email, phone, WhatsApp prefs, UPI/bank, wallet balances)
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isSuperAdmin());
         allow list: if isOwner(userId) || isSuperAdminToken();
@@ -366,7 +477,11 @@ service cloud.firestore {
             isSuperAdmin() ||
             (
               isOwner(userId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'payoutUpiOrAccount', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'email', 'payoutUpiOrAccount', 'phone', 'whatsappOptIn',
+                'notifyNewColabs', 'notifyHypotheses', 'notifyAwards',
+                'notifyAcademy', 'whatsappOptInDate', 'updatedAt'
+              ])
             )
           );
         allow delete: if isValidId(userId) && isValidId(docId) && isSuperAdmin();
@@ -395,12 +510,19 @@ service cloud.firestore {
         (
           isSuperAdmin() ||
           (
+            existing().status == 'Closed' &&
+            isOwner(existing().ownerId) &&
+            incoming().academyPipelineStatus == 'Under Review' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['academyPipelineStatus', 'updatedAt'])
+          ) ||
+          (
             existing().status != 'Closed' && existing().status != 'Suspended' && (
               (isOwner(existing().ownerId) &&
                 incoming().status in ['Open', 'In Progress', 'Closed'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'title', 'description', 'deliverableCriteria', 'deadlineDate', 'tags',
-                  'status', 'bountyStatus', 'contributorsCount', 'contributorInitials', 'updatedAt'
+                  'status', 'bountyStatus', 'contributorsCount', 'contributorInitials',
+                  'academyPipelineStatus', 'updatedAt'
                 ])) ||
               (isOrgAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'featured', 'disputeNotes', 'updatedAt'
@@ -414,7 +536,7 @@ service cloud.firestore {
         );
       allow delete: if isValidId(colabId) && isSuperAdmin();
 
-      // Hypotheses subcollection (Master Gate checks parent colab; owner cannot self-solve)
+      // Hypotheses subcollection
       match /hypotheses/{hypothesisId} {
         allow get: if isValidId(colabId) && isValidId(hypothesisId) && isSignedIn();
         allow list: if isSignedIn() && existing().colabId == colabId;
@@ -470,7 +592,7 @@ service cloud.firestore {
           (isOwner(existing().authorId) || isSuperAdmin());
       }
 
-      // Deliverables subcollection (owner cannot self-solve; strictly readable by author, colab owner, or superadmin)
+      // Deliverables subcollection
       match /deliverables/{deliverableId} {
         allow get: if isValidId(colabId) && isValidId(deliverableId) && isSignedIn() && (
           isOwner(existing().authorId) ||
@@ -611,6 +733,105 @@ service cloud.firestore {
         isValidWaitlistEntry(incoming()) &&
         incoming().createdAt == request.time;
       allow update, delete: if isSuperAdmin();
+    }
+
+    // SunMedX Academy Courses
+    match /academy_courses/{courseId} {
+      allow get: if isValidId(courseId) && (existing().published == true || isSuperAdmin());
+      allow list: if existing().published == true || isSuperAdminToken();
+      allow create: if isValidId(courseId) && isSuperAdmin() &&
+        isValidAcademyCourse(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(courseId) && isSignedIn() &&
+        isValidAcademyCourse(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrolledCount', 'updatedAt']) &&
+            incoming().enrolledCount == existing().enrolledCount + 1 &&
+            existsAfter(/databases/$(database)/documents/academy_enrollments/$(request.auth.uid + '_' + courseId))
+          )
+        );
+      allow delete: if isValidId(courseId) && isSuperAdmin();
+    }
+
+    // SunMedX Academy Enrollments (Deterministic ID: {uid}_{courseId})
+    match /academy_enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && isSignedIn() &&
+        (isOwner(existing().userId) || isSuperAdmin());
+      allow list: if isSignedIn() &&
+        (existing().userId == request.auth.uid || isSuperAdminToken());
+      allow create: if isValidId(enrollmentId) && isSignedIn() &&
+        isValidAcademyEnrollment(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        (enrollmentId == request.auth.uid + '_' + incoming().courseId || isSuperAdmin()) &&
+        incoming().enrolledAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/academy_courses/$(incoming().courseId));
+      allow update: if isValidId(enrollmentId) && isSignedIn() &&
+        isValidAcademyEnrollment(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().courseId == existing().courseId &&
+        incoming().enrolledAt == existing().enrolledAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(existing().userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedModules', 'progressPercent', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(enrollmentId) && isSuperAdmin();
+    }
+
+    // SunMedX Academy Certificates
+    match /academy_certificates/{certificateId} {
+      allow get: if isValidId(certificateId) && isSignedIn() &&
+        (isOwner(existing().userId) || isSuperAdmin());
+      allow list: if isSignedIn() &&
+        (existing().userId == request.auth.uid || isSuperAdminToken());
+      allow create: if isValidId(certificateId) && isSignedIn() &&
+        isValidAcademyCertificate(incoming()) &&
+        (incoming().userId == request.auth.uid || isSuperAdmin()) &&
+        incoming().issuedAt == request.time &&
+        exists(/databases/$(database)/documents/academy_courses/$(incoming().courseId));
+      allow update, delete: if isValidId(certificateId) && isSuperAdmin();
+    }
+
+    // WhatsApp Alert Audit Logs (zero PII)
+    match /whatsapp_logs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() &&
+        (isOwner(existing().actorId) || isOwner(existing().userId) || isSuperAdmin());
+      allow list: if isSignedIn() && (
+        existing().actorId == request.auth.uid ||
+        existing().userId == request.auth.uid ||
+        isSuperAdminToken()
+      );
+      allow create: if isValidId(logId) && isSignedIn() &&
+        isValidWhatsAppLog(incoming()) &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(logId) && isSuperAdmin() &&
+        isValidWhatsAppLog(incoming()) &&
+        incoming().actorId == existing().actorId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(logId) && isSuperAdmin();
+    }
+
+    // Super Admin WhatsApp Broadcast History
+    match /whatsapp_broadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isSuperAdmin();
+      allow list: if isSuperAdminToken();
+      allow create: if isValidId(broadcastId) && isSuperAdmin() &&
+        isValidWhatsAppBroadcast(incoming()) &&
+        incoming().senderId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isValidId(broadcastId) && isSuperAdmin();
     }
   }
 }

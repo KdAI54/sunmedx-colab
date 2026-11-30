@@ -42,6 +42,68 @@ function isTransientDemandError(err: unknown): boolean {
   );
 }
 
+const SUPERADMIN_EMAILS = ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
+
+function formatPhoneE164(raw: string): string {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length < 10 || digits.length > 15) return '';
+  return `+${digits}`;
+}
+
+async function verifyFirebaseBearerToken(
+  authHeader: string | null,
+  firebaseApiKey: string
+): Promise<
+  | { ok: true; uid: string; email: string; emailVerified: boolean }
+  | { ok: false; error: string }
+> {
+  const match = String(authHeader || '').match(/^Bearer\s+(.+)$/i);
+  const idToken = match?.[1]?.trim();
+  if (!idToken) {
+    return { ok: false, error: 'Missing Authorization Bearer token.' };
+  }
+  if (!firebaseApiKey) {
+    return {
+      ok: false,
+      error: 'FIREBASE_API_KEY is not configured in Worker secrets.',
+    };
+  }
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!lookupRes.ok) {
+      return { ok: false, error: 'Invalid or expired Firebase session token.' };
+    }
+    const data = (await lookupRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+      }>;
+    };
+    const user = data.users?.[0];
+    if (!user?.localId) {
+      return { ok: false, error: 'Firebase user not found for token.' };
+    }
+    return {
+      ok: true,
+      uid: user.localId,
+      email: (user.email || '').toLowerCase(),
+      emailVerified: Boolean(user.emailVerified),
+    };
+  } catch {
+    return { ok: false, error: 'Failed to verify Firebase session token.' };
+  }
+}
+
 interface AssetFetcher {
   fetch(input: Request | string): Promise<Response>;
 }
@@ -60,6 +122,8 @@ export interface WorkerEnv {
   GEMINI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   OPENAI_API_KEY?: string;
+  BREVO_API_KEY?: string;
+  BREVO_WHATSAPP_SENDER?: string;
 }
 
 export default {
@@ -486,6 +550,261 @@ export default {
               'Cache-Control': 'no-store',
             },
           }
+        );
+      }
+    }
+
+    if (url.pathname === '/api/whatsapp/status') {
+      const hasApiKey = Boolean(env.BREVO_API_KEY);
+      const hasSender = Boolean(env.BREVO_WHATSAPP_SENDER);
+      return new Response(
+        JSON.stringify({
+          configured: hasApiKey && hasSender,
+          hasApiKey,
+          hasSender,
+          provider: 'brevo',
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
+
+    if (url.pathname === '/api/whatsapp/send' && request.method === 'POST') {
+      const jsonHeaders = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      };
+      const fbKey = env.FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '';
+      const authCheck = await verifyFirebaseBearerToken(
+        request.headers.get('Authorization'),
+        fbKey
+      );
+      if (!authCheck.ok) {
+        return new Response(
+          JSON.stringify({ ok: false, error: authCheck.error }),
+          { status: 401, headers: jsonHeaders }
+        );
+      }
+
+      const senderNumber = formatPhoneE164(env.BREVO_WHATSAPP_SENDER || '');
+      if (!env.BREVO_API_KEY || !senderNumber) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            missingSecret: true,
+            error:
+              'Brevo WhatsApp requires BREVO_API_KEY and BREVO_WHATSAPP_SENDER in Worker secrets.',
+          }),
+          { status: 501, headers: jsonHeaders }
+        );
+      }
+
+      try {
+        const body = (await request.json()) as {
+          phoneNumber?: string;
+          text?: string;
+          templateId?: number;
+          params?: Record<string, string>;
+        };
+        const recipient = formatPhoneE164(body.phoneNumber || '');
+        const text = String(body.text || '').trim().slice(0, 1000);
+        if (!recipient) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Valid recipient WhatsApp number is required.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+        if (!text && !body.templateId) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Message text or templateId is required.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        const brevoPayload: Record<string, unknown> = {
+          senderNumber,
+          contactNumbers: [recipient],
+        };
+        if (typeof body.templateId === 'number' && body.templateId > 0) {
+          brevoPayload.templateId = body.templateId;
+          if (body.params) brevoPayload.params = body.params;
+        } else {
+          brevoPayload.text = text;
+        }
+
+        const upstream = await fetch(
+          'https://api.brevo.com/v3/whatsapp/sendMessage',
+          {
+            method: 'POST',
+            headers: {
+              'api-key': env.BREVO_API_KEY,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(brevoPayload),
+          }
+        );
+        const data = (await upstream.json().catch(() => ({}))) as {
+          message?: string;
+          messageId?: string;
+        };
+        if (!upstream.ok) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: data.message || 'Brevo WhatsApp send failed.',
+            }),
+            { status: upstream.status, headers: jsonHeaders }
+          );
+        }
+        return new Response(
+          JSON.stringify({ ok: true, messageId: data.messageId || 'sent' }),
+          { headers: jsonHeaders }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: extractReadableError(err, 'WhatsApp send failed.'),
+          }),
+          { status: 500, headers: jsonHeaders }
+        );
+      }
+    }
+
+    if (
+      url.pathname === '/api/whatsapp/broadcast' &&
+      request.method === 'POST'
+    ) {
+      const jsonHeaders = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      };
+      const fbKey = env.FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '';
+      const authCheck = await verifyFirebaseBearerToken(
+        request.headers.get('Authorization'),
+        fbKey
+      );
+      if (!authCheck.ok) {
+        return new Response(
+          JSON.stringify({ ok: false, error: authCheck.error }),
+          { status: 401, headers: jsonHeaders }
+        );
+      }
+      if (
+        !authCheck.emailVerified ||
+        !SUPERADMIN_EMAILS.includes(authCheck.email)
+      ) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'Super Admin authorization required for broadcasts.',
+          }),
+          { status: 403, headers: jsonHeaders }
+        );
+      }
+
+      const senderNumber = formatPhoneE164(env.BREVO_WHATSAPP_SENDER || '');
+      if (!env.BREVO_API_KEY || !senderNumber) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            missingSecret: true,
+            error:
+              'Brevo WhatsApp requires BREVO_API_KEY and BREVO_WHATSAPP_SENDER in Worker secrets.',
+          }),
+          { status: 501, headers: jsonHeaders }
+        );
+      }
+
+      try {
+        const body = (await request.json()) as {
+          message?: string;
+          recipients?: string[];
+        };
+        const message = String(body.message || '').trim().slice(0, 500);
+        const recipients = Array.isArray(body.recipients)
+          ? body.recipients
+              .map((p) => formatPhoneE164(p))
+              .filter(Boolean)
+              .slice(0, 500)
+          : [];
+        if (message.length < 2) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Broadcast message must be at least 2 characters.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+        if (recipients.length === 0) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'No valid opted-in recipient phone numbers provided.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        let sentCount = 0;
+        let failedCount = 0;
+        const formattedText = `🔬 *SunMedX Colab*\n\n${message}\n\nsunmedxcolab.com`;
+
+        for (const phone of recipients) {
+          try {
+            const upstream = await fetch(
+              'https://api.brevo.com/v3/whatsapp/sendMessage',
+              {
+                method: 'POST',
+                headers: {
+                  'api-key': env.BREVO_API_KEY,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  senderNumber,
+                  contactNumbers: [phone],
+                  text: formattedText,
+                }),
+              }
+            );
+            if (upstream.ok) {
+              sentCount += 1;
+            } else {
+              failedCount += 1;
+            }
+          } catch {
+            failedCount += 1;
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            sentCount,
+            failedCount,
+            total: recipients.length,
+          }),
+          { headers: jsonHeaders }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: extractReadableError(err, 'Broadcast failed.'),
+          }),
+          { status: 500, headers: jsonHeaders }
         );
       }
     }
