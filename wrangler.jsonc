@@ -13,6 +13,6 @@
     "BREVO_EMAIL_SENDER": "krishnadigitalai@gmail.com"
  "mail-alerts.js",
   "Find BREVO_CONFIG",
-  "Update platformUrl",
+  "Update platformUrl,
   "Commit → auto deploys" }
 }
