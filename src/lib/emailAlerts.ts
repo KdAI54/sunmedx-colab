@@ -6,8 +6,8 @@ export const BREVO_PUBLIC_CONFIG = {
   senderEmail: 'noreply@sunmedx.com',
   replyTo: 'krishnadigitalai@gmail.com',
   adminEmail: 'krishnadigitalai@gmail.com',
-  platformUrl: 'https://colab.sunmedx.com',
-  academyUrl: 'https://academy.sunmedx.com',
+  platformUrl: 'https://sunmedx-colab.krishnadigitalai.workers.dev',
+  academyUrl: 'https://sunmedx-colab.krishnadigitalai.workers.dev/?view=academy',
 } as const;
 
 export type EmailTemplateData = Record<string, string | number>;
