@@ -187,6 +187,7 @@ export interface UserProfile {
   baseEarned: number;
   phone?: string;
   whatsappOptIn?: boolean;
+  emailOptOut?: boolean;
   notifyNewColabs?: boolean;
   notifyHypotheses?: boolean;
   notifyAwards?: boolean;
@@ -393,6 +394,50 @@ export interface WhatsAppLog {
 
 export interface WhatsAppBroadcast {
   id: string;
+  message: string;
+  targetGroup: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  senderId: string;
+  senderName: string;
+  createdAt: string;
+}
+
+export type EmailTemplateKey =
+  | 'colab_created'
+  | 'hypothesis_added'
+  | 'contributor_joined'
+  | 'deliverable_submitted'
+  | 'colab_awarded'
+  | 'colab_not_won'
+  | 'payout_processed'
+  | 'ai_solve_complete'
+  | 'academy_enrolled'
+  | 'certificate_ready'
+  | 'superadmin_digest';
+
+export interface EmailLog {
+  id: string;
+  template: EmailTemplateKey | string;
+  userId?: string;
+  userName?: string;
+  actorId: string;
+  toEmailMasked?: string;
+  subject: string;
+  status: 'sent' | 'failed' | 'queued' | 'skipped';
+  priority?: 'normal' | 'high';
+  messageId?: string;
+  error?: string;
+  colabId?: string;
+  courseId?: string;
+  templateData?: Record<string, string | number>;
+  createdAt: string;
+}
+
+export interface EmailBroadcast {
+  id: string;
+  subject: string;
   message: string;
   targetGroup: string;
   recipientCount: number;

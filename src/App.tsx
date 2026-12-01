@@ -21,6 +21,9 @@ import type {
   ColabDraft,
   ColabStatus,
   Deliverable,
+  EmailBroadcast,
+  EmailLog,
+  EmailTemplateKey,
   Hypothesis,
   Insight,
   InsightType,
@@ -64,10 +67,13 @@ import {
   enrollInAcademyCourse,
   ensureUserProfile,
   fetchOptedInPhonesForAdmin,
+  fetchUserEmailOptStatusForAdmin,
   listenToAcademyCourses,
   listenToAllUsersForAdmin,
   listenToColabs,
   listenToColabWorkspace,
+  listenToEmailBroadcasts,
+  listenToEmailLogs,
   listenToOrganizations,
   listenToPayments,
   listenToPlatformConfig,
@@ -76,6 +82,7 @@ import {
   listenToUserNotifications,
   listenToWhatsAppBroadcasts,
   listenToWhatsAppLogs,
+  logEmailAlert,
   logWhatsAppBroadcast,
   logWhatsAppEvent,
   markNotificationRead,
@@ -93,6 +100,16 @@ import {
 import { handleFirestoreError, OperationType } from './lib/firestoreErrors';
 import { AI_ENGINES, solveColabWithAIRequest } from './lib/aiSolve';
 import { sendWhatsAppViaProxy, WA_TEMPLATES } from './lib/whatsapp';
+import {
+  BREVO_PUBLIC_CONFIG,
+  calculateDaysLeft,
+  EMAIL_TEMPLATES,
+  formatCurrencyINR,
+  formatDateIN,
+  formatNumericINR,
+  formatTimestampIN,
+  sendEmailViaProxy,
+} from './lib/emailAlerts';
 import { AppShell } from './components/AppShell';
 import { HomeFeed } from './components/HomeFeed';
 import { CreateColab, type NewColabPayload } from './components/CreateColab';
@@ -181,6 +198,8 @@ export default function App() {
   const [whatsappBroadcasts, setWhatsappBroadcasts] = useState<
     WhatsAppBroadcast[]
   >([]);
+  const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
+  const [emailBroadcasts, setEmailBroadcasts] = useState<EmailBroadcast[]>([]);
 
   const [draft, setDraft] = useState<ColabDraft | null>(() =>
     readStorage<ColabDraft | null>(STORAGE_KEYS.draft, null)
@@ -375,6 +394,11 @@ export default function App() {
         setWhatsappLogs(logs);
       })
     );
+    unsubs.push(
+      listenToEmailLogs(profile.uid, profile.role, (logs) => {
+        setEmailLogs(logs);
+      })
+    );
 
     if (profile.role === 'superadmin' || profile.role === 'orgadmin') {
       unsubs.push(
@@ -392,8 +416,14 @@ export default function App() {
           setWhatsappBroadcasts(items);
         })
       );
+      unsubs.push(
+        listenToEmailBroadcasts(profile.role, (items) => {
+          setEmailBroadcasts(items);
+        })
+      );
     } else {
       setWhatsappBroadcasts([]);
+      setEmailBroadcasts([]);
     }
 
     return () => {
@@ -789,6 +819,216 @@ export default function App() {
     [isAuthenticated, profile]
   );
 
+  const dispatchEmailNotification = useCallback(
+    async (params: {
+      templateKey: EmailTemplateKey;
+      data: Record<string, string | number>;
+      targetUid?: string;
+      targetName?: string;
+      toEmailOverride?: string;
+      colabId?: string;
+      courseId?: string;
+      prefFlag?: 'notifyNewColabs' | 'notifyHypotheses' | 'notifyAwards' | 'notifyAcademy';
+    }) => {
+      if (!isAuthenticated || !profile.uid || profile.uid === 'guest-preview') {
+        return;
+      }
+      const tpl = EMAIL_TEMPLATES[params.templateKey];
+      if (!tpl) return;
+
+      const subject = tpl.subject(params.data);
+      const htmlContent = tpl.html(params.data);
+
+      // Direct admin / explicit email override
+      if (params.toEmailOverride) {
+        const res = await sendEmailViaProxy({
+          toEmail: params.toEmailOverride,
+          toName: params.targetName || 'Super Duper Admin',
+          subject,
+          htmlContent,
+          priority: tpl.priority,
+        });
+        await logEmailAlert({
+          template: params.templateKey,
+          actorId: profile.uid,
+          userId: params.targetUid || profile.uid,
+          userName: params.targetName || 'Super Duper Admin',
+          toEmail: params.toEmailOverride,
+          subject,
+          status: res.ok ? 'sent' : res.missingSecret ? 'queued' : 'failed',
+          priority: tpl.priority,
+          messageId: res.messageId,
+          error: res.error,
+          colabId: params.colabId,
+          courseId: params.courseId,
+          templateData: params.data,
+        });
+        return;
+      }
+
+      const isSelfTarget = !params.targetUid || params.targetUid === profile.uid;
+      if (isSelfTarget) {
+        if (profile.emailOptOut === true) return;
+        if (params.prefFlag && profile[params.prefFlag] === false) return;
+        if (!profile.email || !profile.email.includes('@')) return;
+
+        const res = await sendEmailViaProxy({
+          toEmail: profile.email,
+          toName: profile.name,
+          subject,
+          htmlContent,
+          priority: tpl.priority,
+        });
+        await logEmailAlert({
+          template: params.templateKey,
+          actorId: profile.uid,
+          userId: profile.uid,
+          userName: profile.name,
+          toEmail: profile.email,
+          subject,
+          status: res.ok ? 'sent' : res.missingSecret ? 'queued' : 'failed',
+          priority: tpl.priority,
+          messageId: res.messageId,
+          error: res.error,
+          colabId: params.colabId,
+          courseId: params.courseId,
+          templateData: params.data,
+        });
+        return;
+      }
+
+      if (profile.role === 'superadmin' && params.targetUid) {
+        const userOpt = await fetchUserEmailOptStatusForAdmin(params.targetUid);
+        if (userOpt) {
+          if (
+            userOpt.emailOptOut ||
+            (params.prefFlag && userOpt[params.prefFlag] === false)
+          ) {
+            await logEmailAlert({
+              template: params.templateKey,
+              actorId: profile.uid,
+              userId: params.targetUid,
+              userName: params.targetName,
+              toEmail: userOpt.email,
+              subject,
+              status: 'skipped',
+              priority: tpl.priority,
+              error: 'User opted out of this email category.',
+              colabId: params.colabId,
+              courseId: params.courseId,
+            });
+            return;
+          }
+          const res = await sendEmailViaProxy({
+            toEmail: userOpt.email,
+            toName: params.targetName || userOpt.email.split('@')[0],
+            subject,
+            htmlContent,
+            priority: tpl.priority,
+          });
+          await logEmailAlert({
+            template: params.templateKey,
+            actorId: profile.uid,
+            userId: params.targetUid,
+            userName: params.targetName,
+            toEmail: userOpt.email,
+            subject,
+            status: res.ok ? 'sent' : res.missingSecret ? 'queued' : 'failed',
+            priority: tpl.priority,
+            messageId: res.messageId,
+            error: res.error,
+            colabId: params.colabId,
+            courseId: params.courseId,
+            templateData: params.data,
+          });
+          return;
+        }
+      }
+
+      // Non-superadmin cross-user event: queue cleanly for Super Admin dispatch
+      await logEmailAlert({
+        template: params.templateKey,
+        actorId: profile.uid,
+        userId: params.targetUid,
+        userName: params.targetName,
+        subject,
+        status: 'queued',
+        priority: tpl.priority,
+        colabId: params.colabId,
+        courseId: params.courseId,
+        templateData: params.data,
+      });
+    },
+    [isAuthenticated, profile]
+  );
+
+  // Automated Daily 8 AM Super Admin Digest check
+  useEffect(() => {
+    if (!isAuthenticated || profile.role !== 'superadmin' || colabs.length === 0) {
+      return;
+    }
+    const now = new Date();
+    if (now.getHours() < 8) return;
+    const todayKey = now.toISOString().slice(0, 10);
+    try {
+      if (window.localStorage.getItem('sunmedx_daily_digest_date') === todayKey) {
+        return;
+      }
+    } catch {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      try {
+        if (window.localStorage.getItem('sunmedx_daily_digest_date') === todayKey) {
+          return;
+        }
+        window.localStorage.setItem('sunmedx_daily_digest_date', todayKey);
+      } catch {
+        return;
+      }
+
+      const awardedCount = colabs.filter((c) => c.status === 'Closed').length;
+      const totalRec = colabs
+        .filter((c) => c.status === 'Closed')
+        .reduce((s, c) => s + c.bounty, 0);
+      const pendingPayouts = payments.filter(
+        (p) => p.status === 'payout_pending'
+      ).length;
+      const disputes = colabs.filter((c) => Boolean(c.disputeNotes)).length;
+
+      void dispatchEmailNotification({
+        templateKey: 'superadmin_digest',
+        toEmailOverride: BREVO_PUBLIC_CONFIG.adminEmail,
+        targetName: 'Super Duper Admin',
+        data: {
+          date: formatDateIN(now),
+          newUsers: Math.max(adminUsers.length, 1),
+          newColabs: colabs.length,
+          awarded: awardedCount,
+          totalRecognition: formatCurrencyINR(totalRec),
+          enrollments: academyEnrollments.length,
+          emailsSent: emailLogs.filter((l) => l.status === 'sent').length,
+          revenue: formatCurrencyINR(Math.round(totalRec * 0.12)),
+          pendingPayouts,
+          disputes,
+          failedEmails: emailLogs.filter((l) => l.status === 'failed').length,
+        },
+      });
+    }, 4500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isAuthenticated,
+    profile.role,
+    colabs,
+    payments,
+    adminUsers.length,
+    academyEnrollments.length,
+    emailLogs,
+    dispatchEmailNotification,
+  ]);
+
   const handlePublishColab = async (payload: NewColabPayload) => {
     if (!requireAuth()) return;
     const colabId = `colab_${Date.now()}`;
@@ -819,6 +1059,20 @@ export default function App() {
         domain: payload.domain,
         recognitionAmount: payload.bounty.toLocaleString('en-IN'),
         deadline: payload.deadlineDate || 'Flexible',
+      },
+    });
+    void dispatchEmailNotification({
+      templateKey: 'colab_created',
+      prefFlag: 'notifyNewColabs',
+      colabId,
+      data: {
+        ownerName: profile.name,
+        colabTitle: payload.title,
+        colabId,
+        domain: payload.domain,
+        recognitionAmount: formatNumericINR(payload.bounty),
+        deadline: formatDateIN(payload.deadlineDate || 'Flexible'),
+        tags: payload.tags.join(' · '),
       },
     });
     setDraft(null);
@@ -876,6 +1130,22 @@ export default function App() {
             colabTitle: target.title,
           },
         });
+        void dispatchEmailNotification({
+          templateKey: 'contributor_joined',
+          targetUid: target.ownerId,
+          targetName: target.ownerName,
+          prefFlag: 'notifyNewColabs',
+          colabId,
+          data: {
+            ownerName: target.ownerName,
+            contributorName: profile.name,
+            contributorRole: profile.title || 'Biomedical Professional',
+            institution: profile.institution || '',
+            colabTitle: target.title,
+            colabId,
+            contributorCount: nextCount,
+          },
+        });
       }
       showToast(joining ? 'Joined Colab team' : 'Left Colab team');
     } catch (error) {
@@ -899,6 +1169,22 @@ export default function App() {
           contributorRole: profile.title,
           colabTitle: target.title,
           hypothesisPreview: content,
+        },
+      });
+      void dispatchEmailNotification({
+        templateKey: 'hypothesis_added',
+        targetUid: target.ownerId,
+        targetName: target.ownerName,
+        prefFlag: 'notifyHypotheses',
+        colabId,
+        data: {
+          ownerName: target.ownerName,
+          contributorName: profile.name,
+          contributorRole: profile.title || 'Contributor',
+          colabTitle: target.title,
+          colabId,
+          hypothesisPreview: content.slice(0, 180),
+          timestamp: formatTimestampIN(new Date()),
         },
       });
     }
@@ -944,6 +1230,21 @@ export default function App() {
         aiEngine: result.modelLabel || AI_ENGINES[params.engine].name,
         colabTitle: colab.title,
         outputType: params.outputType.replace('_', ' '),
+      },
+    });
+    void dispatchEmailNotification({
+      templateKey: 'ai_solve_complete',
+      prefFlag: 'notifyHypotheses',
+      colabId: colab.id,
+      data: {
+        userName: profile.name,
+        aiEngine: AI_ENGINES[params.engine].name,
+        aiEngineName: result.modelLabel || AI_ENGINES[params.engine].name,
+        colabTitle: colab.title,
+        colabId: colab.id,
+        outputType: params.outputType.replace('_', ' '),
+        depth: params.depth,
+        timestamp: formatTimestampIN(new Date()),
       },
     });
     setWorkspaceTab('hypotheses');
@@ -1013,6 +1314,27 @@ export default function App() {
           recognitionAmount: colab.bounty.toLocaleString('en-IN'),
         },
       });
+      void dispatchEmailNotification({
+        templateKey: 'deliverable_submitted',
+        targetUid: colab.ownerId,
+        targetName: colab.ownerName,
+        prefFlag: 'notifyHypotheses',
+        colabId,
+        data: {
+          ownerName: colab.ownerName,
+          contributorName: profile.name,
+          contributorRole: profile.title || 'Contributor',
+          colabTitle: colab.title,
+          colabId,
+          fileName,
+          fileType: fileSize || 'Deliverable',
+          summary: summary.slice(0, 240),
+          recognitionAmount: formatNumericINR(colab.bounty),
+          acceptanceCriteria: colab.deliverableCriteria || 'As specified in workspace',
+          daysLeft: calculateDaysLeft(colab.deadlineDate),
+          timestamp: formatTimestampIN(new Date()),
+        },
+      });
     }
     showToast('Deliverable submitted for review');
   };
@@ -1035,6 +1357,82 @@ export default function App() {
         ownerName: colab.ownerName,
       },
     });
+    const netAward = Math.round(colab.bounty * 0.83);
+    void dispatchEmailNotification({
+      templateKey: 'colab_awarded',
+      targetUid: deliverable.authorId,
+      targetName: deliverable.authorName,
+      prefFlag: 'notifyAwards',
+      colabId,
+      data: {
+        contributorName: deliverable.authorName,
+        colabTitle: colab.title,
+        colabId,
+        recognitionAmount: formatNumericINR(colab.bounty),
+        payoutAmount: formatNumericINR(netAward),
+        ownerName: colab.ownerName,
+        ownerRole: colab.ownerRole || 'Problem Owner',
+        awardDate: formatDateIN(new Date()),
+        reputationScore: 'Top Solver (+150)',
+      },
+    });
+    void dispatchEmailNotification({
+      templateKey: 'superadmin_digest',
+      toEmailOverride: BREVO_PUBLIC_CONFIG.adminEmail,
+      targetName: 'Super Duper Admin',
+      colabId,
+      data: {
+        date: formatDateIN(new Date()),
+        alertType: '⊕ Colab Awarded',
+        colabTitle: colab.title,
+        amount: formatCurrencyINR(colab.bounty),
+        winner: deliverable.authorName,
+        newUsers: adminUsers.length || 1,
+        newColabs: colabs.length,
+        awarded: colabs.filter((c) => c.status === 'Closed').length + 1,
+        totalRecognition: formatCurrencyINR(colab.bounty),
+        enrollments: academyEnrollments.length,
+        emailsSent: emailLogs.filter((l) => l.status === 'sent').length,
+        revenue: formatCurrencyINR(Math.round(colab.bounty * 0.12)),
+        pendingPayouts: payments.filter((p) => p.status === 'payout_pending').length + 1,
+        disputes: colabs.filter((c) => Boolean(c.disputeNotes)).length,
+        failedEmails: emailLogs.filter((l) => l.status === 'failed').length,
+      },
+    });
+
+    // Notify non-winning contributors with encouragement + open Colabs in same domain
+    const openSameDomain = enrichedColabs
+      .filter((c) => c.id !== colab.id && c.status !== 'Closed' && c.domain === colab.domain)
+      .slice(0, 3);
+    const nonWinnerMap = new Map<string, string>();
+    for (const h of workspaceHypotheses) {
+      if (h.authorId !== deliverable.authorId && h.authorId !== colab.ownerId && !h.isAI) {
+        nonWinnerMap.set(h.authorId, h.authorName);
+      }
+    }
+    for (const dItem of workspaceDeliverables) {
+      if (dItem.authorId !== deliverable.authorId && dItem.authorId !== colab.ownerId) {
+        nonWinnerMap.set(dItem.authorId, dItem.authorName);
+      }
+    }
+    for (const [nwUid, nwName] of nonWinnerMap.entries()) {
+      void dispatchEmailNotification({
+        templateKey: 'colab_not_won',
+        targetUid: nwUid,
+        targetName: nwName,
+        prefFlag: 'notifyAwards',
+        colabId,
+        data: {
+          contributorName: nwName,
+          colabTitle: colab.title,
+          colabId,
+          domain: colab.domain,
+          suggested1Title: openSameDomain[0]?.title || `Open ${colab.domain} Audit`,
+          suggested2Title: openSameDomain[1]?.title || `Preventive Maintenance SOP (${colab.domain})`,
+          suggested3Title: openSameDomain[2]?.title || `Calibration & Quality Challenge`,
+        },
+      });
+    }
     showToast(`⊕ Colab of ${formatINR(colab.bounty)} awarded!`);
   };
 
@@ -1165,6 +1563,23 @@ export default function App() {
           utr: pay.razorpayPaymentId || paymentId,
         },
       });
+      void dispatchEmailNotification({
+        templateKey: 'payout_processed',
+        targetUid: pay.payeeId,
+        targetName: pay.payeeName || 'Specialist',
+        prefFlag: 'notifyAwards',
+        colabId: pay.colabId,
+        data: {
+          contributorName: pay.payeeName || 'Specialist',
+          amount: formatNumericINR(pay.contributorPayout),
+          bankName: 'UPI / NEFT',
+          utrNumber: pay.razorpayPaymentId || paymentId,
+          processedDate: formatDateIN(new Date()),
+          totalEarned: formatNumericINR(pay.contributorPayout),
+          totalWithdrawn: formatNumericINR(pay.contributorPayout),
+          availableBalance: '0',
+        },
+      });
     }
     showToast('Recognition award marked as completed');
   };
@@ -1222,6 +1637,23 @@ export default function App() {
         instructorName: course.instructorName,
       },
     });
+    void dispatchEmailNotification({
+      templateKey: 'academy_enrolled',
+      prefFlag: 'notifyAcademy',
+      courseId: course.id,
+      data: {
+        studentName: profile.name,
+        courseName: course.title,
+        courseId: course.id,
+        instructorName: course.instructorName,
+        moduleCount: course.moduleCount,
+        duration: course.duration,
+        difficulty: course.difficulty,
+        fromColab: course.originColabTitle || '',
+        firstModuleTitle: course.modules?.[0]?.title || 'Module 1',
+        firstModuleDuration: course.modules?.[0]?.duration || '12 mins',
+      },
+    });
     showToast(`Enrolled in "${course.title}"!`);
     return enrollment;
   };
@@ -1271,6 +1703,17 @@ export default function App() {
           userName: profile.name,
           courseName: course.title,
           certificateId: certificateIssued.id,
+        },
+      });
+      void dispatchEmailNotification({
+        templateKey: 'certificate_ready',
+        prefFlag: 'notifyAcademy',
+        courseId: course.id,
+        data: {
+          studentName: profile.name,
+          courseName: course.title,
+          certificateId: certificateIssued.id,
+          completionDate: formatDateIN(new Date()),
         },
       });
       showToast(`🏆 Certificate unlocked for "${course.title}"!`);
@@ -1594,6 +2037,8 @@ export default function App() {
                 onSavePlatformConfig={handleSavePlatformConfig}
                 academyCourses={academyCourses}
                 academyEnrollments={academyEnrollments}
+                emailLogs={emailLogs}
+                emailBroadcasts={emailBroadcasts}
                 whatsappLogs={whatsappLogs}
                 whatsappBroadcasts={whatsappBroadcasts}
                 onSaveAcademyCourse={handleSaveAcademyCourse}

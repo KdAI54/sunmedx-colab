@@ -29,6 +29,8 @@ import type {
   ColabDomain,
   ColabStatus,
   Deliverable,
+  EmailBroadcast,
+  EmailLog,
   Hypothesis,
   Insight,
   InsightType,
@@ -51,6 +53,7 @@ import {
 } from '../data/seedData';
 import { INITIAL_ACADEMY_COURSES } from '../data/academyData';
 import { formatPhone } from './whatsapp';
+import { maskEmailAddress } from './emailAlerts';
 import { calculateFees } from './payments';
 
 const SUPERADMIN_EMAILS = ['gml87518@gmail.com', 'krishnadigitalai@gmail.com'];
@@ -165,6 +168,11 @@ export async function ensureUserProfile(
           baseCreated: 0,
           baseSolved: 0,
           baseEarned: 0,
+          emailOptOut: false,
+          notifyNewColabs: true,
+          notifyHypotheses: true,
+          notifyAwards: true,
+          notifyAcademy: true,
         },
       };
     }
@@ -220,6 +228,7 @@ export async function ensureUserProfile(
         baseEarned: Number(pd.availableBalance ?? 0),
         phone: typeof pd.phone === 'string' ? pd.phone : undefined,
         whatsappOptIn: Boolean(pd.whatsappOptIn ?? d.whatsappOptIn ?? false),
+        emailOptOut: Boolean(pd.emailOptOut ?? d.emailOptOut ?? false),
         notifyNewColabs: pd.notifyNewColabs !== false,
         notifyHypotheses: pd.notifyHypotheses !== false,
         notifyAwards: pd.notifyAwards !== false,
@@ -1213,6 +1222,7 @@ export function listenToAllUsersForAdmin(
           baseSolved: 0,
           baseEarned: 0,
           whatsappOptIn: Boolean(d.whatsappOptIn ?? false),
+          emailOptOut: Boolean(d.emailOptOut ?? false),
         };
       });
       callback(list);
@@ -1979,4 +1989,289 @@ export async function fetchOptedInPhonesForAdmin(
   return Array.from(new Set(phones));
 }
 
+// ==================== BREVO TRANSACTIONAL EMAIL PREFS & LOGS ====================
+
+export async function saveEmailPreferences(
+  uid: string,
+  prefs: {
+    emailOptOut: boolean;
+    notifyNewColabs: boolean;
+    notifyHypotheses: boolean;
+    notifyAwards: boolean;
+    notifyAcademy: boolean;
+  }
+): Promise<void> {
+  const privPath = `users/${uid}/private/info`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+      emailOptOut: prefs.emailOptOut,
+      notifyNewColabs: prefs.notifyNewColabs,
+      notifyHypotheses: prefs.notifyHypotheses,
+      notifyAwards: prefs.notifyAwards,
+      notifyAcademy: prefs.notifyAcademy,
+      emailAlertsUpdatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await updateDoc(doc(db, 'users', uid), {
+      emailOptOut: prefs.emailOptOut,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, privPath);
+  }
+}
+
+export async function logEmailAlert(params: {
+  template: string;
+  actorId: string;
+  userId?: string;
+  userName?: string;
+  toEmail?: string;
+  subject: string;
+  status: EmailLog['status'];
+  priority?: 'normal' | 'high';
+  messageId?: string;
+  error?: string;
+  colabId?: string;
+  courseId?: string;
+  templateData?: Record<string, string | number>;
+}): Promise<string> {
+  const logId = `em_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const sanitizedData: Record<string, string | number> = {};
+  if (params.templateData) {
+    let count = 0;
+    for (const [k, v] of Object.entries(params.templateData)) {
+      if (count >= 18) break;
+      if (typeof v === 'number') {
+        sanitizedData[k] = v;
+        count += 1;
+      } else if (typeof v === 'string') {
+        sanitizedData[k] = v.slice(0, 400);
+        count += 1;
+      }
+    }
+  }
+
+  try {
+    await setDoc(doc(db, 'email_logs', logId), {
+      template: params.template.slice(0, 80),
+      actorId: params.actorId,
+      userId: (params.userId || '').slice(0, 128),
+      userName: (params.userName || '').slice(0, 100),
+      toEmailMasked: params.toEmail
+        ? maskEmailAddress(params.toEmail).slice(0, 160)
+        : '',
+      subject: params.subject.slice(0, 200),
+      status: params.status,
+      priority: params.priority === 'high' ? 'high' : 'normal',
+      messageId: (params.messageId || '').slice(0, 160),
+      error: (params.error || '').slice(0, 300),
+      colabId: (params.colabId || '').slice(0, 128),
+      courseId: (params.courseId || '').slice(0, 128),
+      ...(Object.keys(sanitizedData).length > 0
+        ? { templateData: sanitizedData }
+        : {}),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal audit logging failure
+  }
+  return logId;
+}
+
+export async function updateEmailLogStatus(
+  logId: string,
+  updates: {
+    status: EmailLog['status'];
+    toEmail?: string;
+    messageId?: string;
+    error?: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'email_logs', logId), {
+      status: updates.status,
+      ...(updates.toEmail
+        ? { toEmailMasked: maskEmailAddress(updates.toEmail).slice(0, 160) }
+        : {}),
+      ...(updates.messageId !== undefined
+        ? { messageId: updates.messageId.slice(0, 160) }
+        : {}),
+      ...(updates.error !== undefined
+        ? { error: updates.error.slice(0, 300) }
+        : {}),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export function listenToEmailLogs(
+  uid: string,
+  userRole: UserRole,
+  callback: (logs: EmailLog[]) => void
+): Unsubscribe {
+  const ref = collection(db, 'email_logs');
+  const q =
+    userRole === 'superadmin'
+      ? query(ref)
+      : query(ref, where('actorId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: EmailLog[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          template: String(d.template ?? ''),
+          actorId: String(d.actorId ?? ''),
+          userId: typeof d.userId === 'string' && d.userId ? d.userId : undefined,
+          userName:
+            typeof d.userName === 'string' && d.userName ? d.userName : undefined,
+          toEmailMasked:
+            typeof d.toEmailMasked === 'string' && d.toEmailMasked
+              ? d.toEmailMasked
+              : undefined,
+          subject: String(d.subject ?? ''),
+          status: (d.status as EmailLog['status']) ?? 'queued',
+          priority: d.priority === 'high' ? 'high' : 'normal',
+          messageId:
+            typeof d.messageId === 'string' && d.messageId
+              ? d.messageId
+              : undefined,
+          error: typeof d.error === 'string' && d.error ? d.error : undefined,
+          colabId:
+            typeof d.colabId === 'string' && d.colabId ? d.colabId : undefined,
+          courseId:
+            typeof d.courseId === 'string' && d.courseId ? d.courseId : undefined,
+          templateData:
+            d.templateData && typeof d.templateData === 'object'
+              ? (d.templateData as Record<string, string | number>)
+              : undefined,
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      list.sort((a, b) => b.id.localeCompare(a.id));
+      callback(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'email_logs')
+  );
+}
+
+export function listenToEmailBroadcasts(
+  userRole: UserRole,
+  callback: (broadcasts: EmailBroadcast[]) => void
+): Unsubscribe {
+  if (userRole !== 'superadmin') {
+    callback([]);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'email_broadcasts'),
+    (snap) => {
+      const items: EmailBroadcast[] = snap.docs.map((dSnap) => {
+        const d = dSnap.data();
+        return {
+          id: dSnap.id,
+          subject: String(d.subject ?? ''),
+          message: String(d.message ?? ''),
+          targetGroup: String(d.targetGroup ?? 'all'),
+          recipientCount: Number(d.recipientCount ?? 0),
+          sentCount: Number(d.sentCount ?? 0),
+          failedCount: Number(d.failedCount ?? 0),
+          senderId: String(d.senderId ?? ''),
+          senderName: String(d.senderName ?? 'Super Admin'),
+          createdAt: formatTimestamp(d.createdAt),
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      callback(items);
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, 'email_broadcasts')
+  );
+}
+
+export async function logEmailBroadcast(params: {
+  subject: string;
+  message: string;
+  targetGroup: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  senderId: string;
+  senderName: string;
+}): Promise<void> {
+  const id = `ebc_${Date.now()}`;
+  try {
+    await setDoc(doc(db, 'email_broadcasts', id), {
+      subject: params.subject.slice(0, 200),
+      message: params.message.slice(0, 3000),
+      targetGroup: params.targetGroup.slice(0, 100),
+      recipientCount: params.recipientCount,
+      sentCount: params.sentCount,
+      failedCount: params.failedCount,
+      senderId: params.senderId,
+      senderName: params.senderName.slice(0, 100),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `email_broadcasts/${id}`
+    );
+  }
+}
+
+export async function fetchUserEmailOptStatusForAdmin(uid: string): Promise<{
+  email: string;
+  emailOptOut: boolean;
+  notifyNewColabs: boolean;
+  notifyHypotheses: boolean;
+  notifyAwards: boolean;
+  notifyAcademy: boolean;
+} | null> {
+  try {
+    const privSnap = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+    if (!privSnap.exists()) return null;
+    const d = privSnap.data();
+    const email = typeof d.email === 'string' ? d.email.trim() : '';
+    if (!email) return null;
+    return {
+      email,
+      emailOptOut: Boolean(d.emailOptOut ?? false),
+      notifyNewColabs: d.notifyNewColabs !== false,
+      notifyHypotheses: d.notifyHypotheses !== false,
+      notifyAwards: d.notifyAwards !== false,
+      notifyAcademy: d.notifyAcademy !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchOptedInEmailsForAdmin(
+  targetUids: string[]
+): Promise<Array<{ uid: string; email: string; name: string }>> {
+  const results: Array<{ uid: string; email: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const uid of targetUids) {
+    try {
+      const privSnap = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+      if (privSnap.exists()) {
+        const d = privSnap.data();
+        const email = typeof d.email === 'string' ? d.email.trim() : '';
+        if (email && d.emailOptOut !== true && !seen.has(email.toLowerCase())) {
+          seen.add(email.toLowerCase());
+          results.push({ uid, email, name: email.split('@')[0] });
+        }
+      }
+    } catch {
+      // skip inaccessible private doc
+    }
+  }
+  return results;
+}
 

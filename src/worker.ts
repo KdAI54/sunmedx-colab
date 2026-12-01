@@ -52,6 +52,15 @@ function formatPhoneE164(raw: string): string {
   return `+${digits}`;
 }
 
+function isValidEmailAddress(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  return (
+    trimmed.length >= 5 &&
+    trimmed.length <= 160 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+  );
+}
+
 async function verifyFirebaseBearerToken(
   authHeader: string | null,
   firebaseApiKey: string
@@ -123,6 +132,7 @@ export interface WorkerEnv {
   ANTHROPIC_API_KEY?: string;
   OPENAI_API_KEY?: string;
   BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
   BREVO_WHATSAPP_SENDER?: string;
 }
 
@@ -803,6 +813,306 @@ export default {
           JSON.stringify({
             ok: false,
             error: extractReadableError(err, 'Broadcast failed.'),
+          }),
+          { status: 500, headers: jsonHeaders }
+        );
+      }
+    }
+
+    if (url.pathname === '/api/email/status') {
+      const hasApiKey = Boolean(env.BREVO_API_KEY);
+      const senderEmail = (
+        env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+      ).trim();
+      return new Response(
+        JSON.stringify({
+          configured: hasApiKey,
+          hasApiKey,
+          senderEmail,
+          senderName: 'SunMedX Colab',
+          replyTo: 'krishnadigitalai@gmail.com',
+          provider: 'brevo',
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
+
+    if (url.pathname === '/api/email/send' && request.method === 'POST') {
+      const jsonHeaders = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      };
+      const fbKey = env.FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '';
+      const authCheck = await verifyFirebaseBearerToken(
+        request.headers.get('Authorization'),
+        fbKey
+      );
+      if (!authCheck.ok) {
+        return new Response(
+          JSON.stringify({ ok: false, error: authCheck.error }),
+          { status: 401, headers: jsonHeaders }
+        );
+      }
+
+      if (!env.BREVO_API_KEY) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            missingSecret: true,
+            error: 'Brevo Email requires BREVO_API_KEY in Worker secrets.',
+          }),
+          { status: 501, headers: jsonHeaders }
+        );
+      }
+
+      try {
+        const body = (await request.json()) as {
+          toEmail?: string;
+          toName?: string;
+          subject?: string;
+          htmlContent?: string;
+          priority?: 'high' | 'normal';
+        };
+        const toEmail = String(body.toEmail || '').trim();
+        const toEmailLower = toEmail.toLowerCase();
+        const toName = String(body.toName || '').trim().slice(0, 100);
+        const subject = String(body.subject || '').trim().slice(0, 200);
+        const htmlContent = String(body.htmlContent || '').slice(0, 120000);
+        const priority = body.priority === 'high' ? 'high' : 'normal';
+
+        if (!isValidEmailAddress(toEmail)) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Valid recipient email address is required.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        const isCallerSuperAdmin =
+          authCheck.emailVerified &&
+          SUPERADMIN_EMAILS.includes(authCheck.email);
+        const isSelfOrAdmin =
+          (authCheck.email && toEmailLower === authCheck.email) ||
+          SUPERADMIN_EMAILS.includes(toEmailLower);
+        if (!isCallerSuperAdmin && !isSelfOrAdmin) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error:
+                'Cross-user transactional email dispatch requires Super Admin authorization.',
+            }),
+            { status: 403, headers: jsonHeaders }
+          );
+        }
+
+        if (!subject || !htmlContent) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Email subject and HTML content are required.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        const senderEmail = (
+          env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+        ).trim();
+        const brevoPayload: Record<string, unknown> = {
+          sender: { name: 'SunMedX Colab', email: senderEmail },
+          to: [{ email: toEmail, name: toName || toEmail }],
+          replyTo: {
+            name: 'SunMedX Colab',
+            email: 'krishnadigitalai@gmail.com',
+          },
+          subject,
+          htmlContent,
+        };
+        if (priority === 'high') {
+          brevoPayload.headers = {
+            'X-Priority': '1',
+            'X-MSMail-Priority': 'High',
+          };
+        }
+
+        const upstream = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': env.BREVO_API_KEY,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(brevoPayload),
+        });
+        const data = (await upstream.json().catch(() => ({}))) as {
+          message?: string;
+          messageId?: string;
+        };
+        if (!upstream.ok) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: data.message || 'Brevo Email send failed.',
+            }),
+            { status: upstream.status, headers: jsonHeaders }
+          );
+        }
+        return new Response(
+          JSON.stringify({ ok: true, messageId: data.messageId || 'sent' }),
+          { headers: jsonHeaders }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: extractReadableError(err, 'Email send failed.'),
+          }),
+          { status: 500, headers: jsonHeaders }
+        );
+      }
+    }
+
+    if (url.pathname === '/api/email/broadcast' && request.method === 'POST') {
+      const jsonHeaders = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      };
+      const fbKey = env.FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '';
+      const authCheck = await verifyFirebaseBearerToken(
+        request.headers.get('Authorization'),
+        fbKey
+      );
+      if (!authCheck.ok) {
+        return new Response(
+          JSON.stringify({ ok: false, error: authCheck.error }),
+          { status: 401, headers: jsonHeaders }
+        );
+      }
+      if (
+        !authCheck.emailVerified ||
+        !SUPERADMIN_EMAILS.includes(authCheck.email)
+      ) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'Super Admin authorization required for email broadcasts.',
+          }),
+          { status: 403, headers: jsonHeaders }
+        );
+      }
+      if (!env.BREVO_API_KEY) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            missingSecret: true,
+            error: 'Brevo Email requires BREVO_API_KEY in Worker secrets.',
+          }),
+          { status: 501, headers: jsonHeaders }
+        );
+      }
+
+      try {
+        const body = (await request.json()) as {
+          subject?: string;
+          htmlContent?: string;
+          recipients?: Array<{ email?: string; name?: string }>;
+        };
+        const subject = String(body.subject || '').trim().slice(0, 200);
+        const htmlContent = String(body.htmlContent || '').slice(0, 120000);
+        const dedupMap = new Map<string, { email: string; name: string }>();
+        if (Array.isArray(body.recipients)) {
+          for (const r of body.recipients) {
+            const em = String(r?.email || '').trim();
+            if (!isValidEmailAddress(em)) continue;
+            const key = em.toLowerCase();
+            if (!dedupMap.has(key)) {
+              dedupMap.set(key, {
+                email: em,
+                name: String(r?.name || em).trim().slice(0, 100),
+              });
+            }
+            if (dedupMap.size >= 500) break;
+          }
+        }
+        const recipients = Array.from(dedupMap.values());
+
+        if (subject.length < 2 || htmlContent.length < 10) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'Broadcast subject and HTML body are required.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+        if (recipients.length === 0) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'No valid opted-in recipient email addresses provided.',
+            }),
+            { status: 400, headers: jsonHeaders }
+          );
+        }
+
+        const senderEmail = (
+          env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+        ).trim();
+        let sentCount = 0;
+        let failedCount = 0;
+
+        for (const rec of recipients) {
+          try {
+            const upstream = await fetch('https://api.brevo.com/v3/smtp/email', {
+              method: 'POST',
+              headers: {
+                'api-key': env.BREVO_API_KEY,
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({
+                sender: { name: 'SunMedX Colab', email: senderEmail },
+                to: [{ email: rec.email, name: rec.name }],
+                replyTo: {
+                  name: 'SunMedX Colab',
+                  email: 'krishnadigitalai@gmail.com',
+                },
+                subject,
+                htmlContent,
+              }),
+            });
+            if (upstream.ok) {
+              sentCount += 1;
+            } else {
+              failedCount += 1;
+            }
+          } catch {
+            failedCount += 1;
+          }
+          await new Promise((r) => setTimeout(r, 60));
+        }
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            sentCount,
+            failedCount,
+            total: recipients.length,
+          }),
+          { headers: jsonHeaders }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: extractReadableError(err, 'Email broadcast failed.'),
           }),
           { status: 500, headers: jsonHeaders }
         );

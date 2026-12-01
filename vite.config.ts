@@ -55,6 +55,15 @@ function formatPhoneE164(raw: string): string {
   return `+${digits}`;
 }
 
+function isValidEmailAddress(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  return (
+    trimmed.length >= 5 &&
+    trimmed.length <= 160 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+  );
+}
+
 async function verifyFirebaseBearerToken(
   authHeader: string | undefined,
   firebaseApiKey: string,
@@ -708,6 +717,354 @@ export default defineConfig(({mode}) => {
                 JSON.stringify({
                   ok: false,
                   error: extractReadableError(err, 'Broadcast failed.'),
+                }),
+              );
+            }
+          });
+
+          server.middlewares.use('/api/email/status', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            const hasApiKey = Boolean(resolveKey('BREVO_API_KEY'));
+            const senderEmail = (
+              resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+            ).trim();
+            res.end(
+              JSON.stringify({
+                configured: hasApiKey,
+                hasApiKey,
+                senderEmail,
+                senderName: 'SunMedX Colab',
+                replyTo: 'krishnadigitalai@gmail.com',
+                provider: 'brevo',
+              }),
+            );
+          });
+
+          server.middlewares.use('/api/email/send', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.end(JSON.stringify({ok: false, error: 'Method not allowed'}));
+              return;
+            }
+            const fbKey =
+              resolveKey('FIREBASE_API_KEY') ||
+              resolveKey('VITE_FIREBASE_API_KEY');
+            const authCheck = await verifyFirebaseBearerToken(
+              req.headers.authorization,
+              fbKey,
+            );
+            if (!authCheck.ok) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ok: false, error: authCheck.error}));
+              return;
+            }
+
+            const brevoKey = resolveKey('BREVO_API_KEY');
+            if (!brevoKey) {
+              res.statusCode = 501;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  missingSecret: true,
+                  error:
+                    'Brevo Email requires BREVO_API_KEY in server secrets.',
+                }),
+              );
+              return;
+            }
+
+            try {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) {
+                chunks.push(
+                  typeof chunk === 'string' ? Buffer.from(chunk) : chunk,
+                );
+              }
+              const body = JSON.parse(
+                Buffer.concat(chunks).toString('utf8') || '{}',
+              ) as {
+                toEmail?: string;
+                toName?: string;
+                subject?: string;
+                htmlContent?: string;
+                priority?: 'high' | 'normal';
+              };
+
+              const toEmail = String(body.toEmail || '').trim();
+              const toEmailLower = toEmail.toLowerCase();
+              const toName = String(body.toName || '').trim().slice(0, 100);
+              const subject = String(body.subject || '').trim().slice(0, 200);
+              const htmlContent = String(body.htmlContent || '').slice(0, 120000);
+              const priority = body.priority === 'high' ? 'high' : 'normal';
+
+              if (!isValidEmailAddress(toEmail)) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Valid recipient email address is required.',
+                  }),
+                );
+                return;
+              }
+
+              const isCallerSuperAdmin =
+                authCheck.emailVerified &&
+                SUPERADMIN_EMAILS.includes(authCheck.email);
+              const isSelfOrAdmin =
+                (authCheck.email && toEmailLower === authCheck.email) ||
+                SUPERADMIN_EMAILS.includes(toEmailLower);
+              if (!isCallerSuperAdmin && !isSelfOrAdmin) {
+                res.statusCode = 403;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error:
+                      'Cross-user transactional email dispatch requires Super Admin authorization.',
+                  }),
+                );
+                return;
+              }
+
+              if (!subject || !htmlContent) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Email subject and HTML content are required.',
+                  }),
+                );
+                return;
+              }
+
+              const senderEmail = (
+                resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+              ).trim();
+
+              const brevoPayload: Record<string, unknown> = {
+                sender: {
+                  name: 'SunMedX Colab',
+                  email: senderEmail,
+                },
+                to: [{email: toEmail, name: toName || toEmail}],
+                replyTo: {
+                  name: 'SunMedX Colab',
+                  email: 'krishnadigitalai@gmail.com',
+                },
+                subject,
+                htmlContent,
+              };
+              if (priority === 'high') {
+                brevoPayload.headers = {
+                  'X-Priority': '1',
+                  'X-MSMail-Priority': 'High',
+                };
+              }
+
+              const upstream = await fetch(
+                'https://api.brevo.com/v3/smtp/email',
+                {
+                  method: 'POST',
+                  headers: {
+                    'api-key': brevoKey,
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                  },
+                  body: JSON.stringify(brevoPayload),
+                },
+              );
+              const data = (await upstream.json().catch(() => ({}))) as {
+                message?: string;
+                messageId?: string;
+              };
+              if (!upstream.ok) {
+                res.statusCode = upstream.status;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: data.message || 'Brevo Email send failed.',
+                  }),
+                );
+                return;
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  messageId: data.messageId || 'sent',
+                }),
+              );
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: extractReadableError(err, 'Email send failed.'),
+                }),
+              );
+            }
+          });
+
+          server.middlewares.use('/api/email/broadcast', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.setHeader('Cache-Control', 'no-store');
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.end(JSON.stringify({ok: false, error: 'Method not allowed'}));
+              return;
+            }
+            const fbKey =
+              resolveKey('FIREBASE_API_KEY') ||
+              resolveKey('VITE_FIREBASE_API_KEY');
+            const authCheck = await verifyFirebaseBearerToken(
+              req.headers.authorization,
+              fbKey,
+            );
+            if (!authCheck.ok) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ok: false, error: authCheck.error}));
+              return;
+            }
+            if (
+              !authCheck.emailVerified ||
+              !SUPERADMIN_EMAILS.includes(authCheck.email)
+            ) {
+              res.statusCode = 403;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error:
+                    'Super Admin authorization required for email broadcasts.',
+                }),
+              );
+              return;
+            }
+
+            const brevoKey = resolveKey('BREVO_API_KEY');
+            if (!brevoKey) {
+              res.statusCode = 501;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  missingSecret: true,
+                  error:
+                    'Brevo Email requires BREVO_API_KEY in server secrets.',
+                }),
+              );
+              return;
+            }
+
+            try {
+              const chunks: Buffer[] = [];
+              for await (const chunk of req) {
+                chunks.push(
+                  typeof chunk === 'string' ? Buffer.from(chunk) : chunk,
+                );
+              }
+              const body = JSON.parse(
+                Buffer.concat(chunks).toString('utf8') || '{}',
+              ) as {
+                subject?: string;
+                htmlContent?: string;
+                recipients?: Array<{email?: string; name?: string}>;
+              };
+              const subject = String(body.subject || '').trim().slice(0, 200);
+              const htmlContent = String(body.htmlContent || '').slice(0, 120000);
+              const dedupMap = new Map<string, {email: string; name: string}>();
+              if (Array.isArray(body.recipients)) {
+                for (const r of body.recipients) {
+                  const em = String(r?.email || '').trim();
+                  if (!isValidEmailAddress(em)) continue;
+                  const key = em.toLowerCase();
+                  if (!dedupMap.has(key)) {
+                    dedupMap.set(key, {
+                      email: em,
+                      name: String(r?.name || em).trim().slice(0, 100),
+                    });
+                  }
+                  if (dedupMap.size >= 500) break;
+                }
+              }
+              const recipients = Array.from(dedupMap.values());
+
+              if (subject.length < 2 || htmlContent.length < 10) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'Broadcast subject and HTML body are required.',
+                  }),
+                );
+                return;
+              }
+              if (recipients.length === 0) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'No valid opted-in recipient email addresses provided.',
+                  }),
+                );
+                return;
+              }
+
+              const senderEmail = (
+                resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+              ).trim();
+
+              let sentCount = 0;
+              let failedCount = 0;
+
+              for (const rec of recipients) {
+                try {
+                  const upstream = await fetch(
+                    'https://api.brevo.com/v3/smtp/email',
+                    {
+                      method: 'POST',
+                      headers: {
+                        'api-key': brevoKey,
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                      },
+                      body: JSON.stringify({
+                        sender: {name: 'SunMedX Colab', email: senderEmail},
+                        to: [{email: rec.email, name: rec.name}],
+                        replyTo: {
+                          name: 'SunMedX Colab',
+                          email: 'krishnadigitalai@gmail.com',
+                        },
+                        subject,
+                        htmlContent,
+                      }),
+                    },
+                  );
+                  if (upstream.ok) {
+                    sentCount += 1;
+                  } else {
+                    failedCount += 1;
+                  }
+                } catch {
+                  failedCount += 1;
+                }
+                await new Promise((r) => setTimeout(r, 60));
+              }
+
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  sentCount,
+                  failedCount,
+                  total: recipients.length,
+                }),
+              );
+            } catch (err) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: extractReadableError(err, 'Email broadcast failed.'),
                 }),
               );
             }

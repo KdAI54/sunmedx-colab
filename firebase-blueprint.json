@@ -68,6 +68,9 @@
         "whatsappOptIn": {
           "type": "boolean"
         },
+        "emailOptOut": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -128,6 +131,13 @@
           "type": "boolean"
         },
         "whatsappOptInDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "emailOptOut": {
+          "type": "boolean"
+        },
+        "emailAlertsUpdatedAt": {
           "type": "string",
           "format": "date-time"
         },
@@ -745,6 +755,45 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["message", "targetGroup", "recipientCount", "senderId", "createdAt"]
+    },
+    "EmailLog": {
+      "title": "EmailLog",
+      "description": "Audit log of Brevo transactional email dispatches across Colab and Academy.",
+      "type": "object",
+      "properties": {
+        "template": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "actorId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "toEmailMasked": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["sent", "failed", "queued", "skipped"] },
+        "priority": { "type": "string", "enum": ["normal", "high"] },
+        "messageId": { "type": "string", "maxLength": 160 },
+        "error": { "type": "string", "maxLength": 300 },
+        "colabId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "templateData": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["template", "actorId", "subject", "status", "createdAt"]
+    },
+    "EmailBroadcast": {
+      "title": "EmailBroadcast",
+      "description": "Super Admin transactional email broadcast campaign record.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 3000 },
+        "targetGroup": { "type": "string", "maxLength": 100 },
+        "recipientCount": { "type": "number" },
+        "sentCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "senderId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subject", "message", "targetGroup", "recipientCount", "senderId", "createdAt"]
     }
   },
   "firestore": {
@@ -754,7 +803,7 @@
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivate" },
-      "description": "PII-isolated email, phone, WhatsApp opt-in flags, bank/UPI details, and wallet balances."
+      "description": "PII-isolated email, phone, WhatsApp & Email alert preferences, bank/UPI details, and wallet balances."
     },
     "/colabs/{colabId}": {
       "schema": { "$ref": "#/entities/Colab" },
@@ -811,6 +860,15 @@
     "/whatsapp_broadcasts/{broadcastId}": {
       "schema": { "$ref": "#/entities/WhatsAppBroadcast" },
       "description": "Super Admin WhatsApp broadcast history."
+    },
+    "/email_logs/{logId}": {
+      "schema": { "$ref": "#/entities/EmailLog" },
+      "description": "Audit log of Brevo transactional email template dispatches."
+    },
+    "/email_broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/EmailBroadcast" },
+      "description": "Super Admin transactional email broadcast history."
     }
   }
 }
+

@@ -95,7 +95,7 @@ service cloud.firestore {
           'uid', 'name', 'title', 'location', 'institution', 'role', 'status',
           'orgId', 'reputation', 'reputationScore', 'specializations',
           'yearsExperience', 'bio', 'photoUrl', 'onboardingCompleted',
-          'whatsappOptIn', 'createdAt', 'updatedAt'
+          'whatsappOptIn', 'emailOptOut', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.name, 2, 100) &&
@@ -112,7 +112,8 @@ service cloud.firestore {
         (!('bio' in data) || isValidString(data.bio, 0, 500)) &&
         (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500)) &&
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
-        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool);
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+        (!('emailOptOut' in data) || data.emailOptOut is bool);
     }
 
     function isValidUserPrivate(data) {
@@ -121,7 +122,8 @@ service cloud.firestore {
           'uid', 'email', 'payoutUpiOrAccount', 'availableBalance',
           'pendingPayouts', 'totalWithdrawn', 'phone', 'whatsappOptIn',
           'notifyNewColabs', 'notifyHypotheses', 'notifyAwards',
-          'notifyAcademy', 'whatsappOptInDate', 'updatedAt'
+          'notifyAcademy', 'whatsappOptInDate', 'emailOptOut',
+          'emailAlertsUpdatedAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.email, 3, 160) &&
@@ -134,7 +136,8 @@ service cloud.firestore {
         (!('notifyNewColabs' in data) || data.notifyNewColabs is bool) &&
         (!('notifyHypotheses' in data) || data.notifyHypotheses is bool) &&
         (!('notifyAwards' in data) || data.notifyAwards is bool) &&
-        (!('notifyAcademy' in data) || data.notifyAcademy is bool);
+        (!('notifyAcademy' in data) || data.notifyAcademy is bool) &&
+        (!('emailOptOut' in data) || data.emailOptOut is bool);
     }
 
     function isValidColab(data) {
@@ -414,6 +417,44 @@ service cloud.firestore {
         (!('senderName' in data) || isValidString(data.senderName, 0, 100));
     }
 
+    function isValidEmailLog(data) {
+      return data.keys().hasAll(['template', 'actorId', 'subject', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'template', 'userId', 'userName', 'actorId', 'toEmailMasked',
+          'subject', 'status', 'priority', 'messageId', 'error',
+          'colabId', 'courseId', 'templateData', 'createdAt'
+        ]) &&
+        isValidString(data.template, 2, 80) &&
+        (!('userId' in data) || isValidString(data.userId, 0, 128)) &&
+        (!('userName' in data) || isValidString(data.userName, 0, 100)) &&
+        isValidId(data.actorId) &&
+        (!('toEmailMasked' in data) || isValidString(data.toEmailMasked, 0, 160)) &&
+        isValidString(data.subject, 1, 200) &&
+        data.status in ['sent', 'failed', 'queued', 'skipped'] &&
+        (!('priority' in data) || data.priority in ['normal', 'high']) &&
+        (!('messageId' in data) || isValidString(data.messageId, 0, 160)) &&
+        (!('error' in data) || isValidString(data.error, 0, 300)) &&
+        (!('colabId' in data) || isValidString(data.colabId, 0, 128)) &&
+        (!('courseId' in data) || isValidString(data.courseId, 0, 128)) &&
+        (!('templateData' in data) || (data.templateData is map && data.templateData.size() <= 20));
+    }
+
+    function isValidEmailBroadcast(data) {
+      return data.keys().hasAll(['subject', 'message', 'targetGroup', 'recipientCount', 'senderId', 'createdAt']) &&
+        data.keys().hasOnly([
+          'subject', 'message', 'targetGroup', 'recipientCount', 'sentCount',
+          'failedCount', 'senderId', 'senderName', 'createdAt'
+        ]) &&
+        isValidString(data.subject, 2, 200) &&
+        isValidString(data.message, 2, 3000) &&
+        isValidString(data.targetGroup, 2, 100) &&
+        data.recipientCount is number && data.recipientCount >= 0 && data.recipientCount <= 100000 &&
+        (!('sentCount' in data) || (data.sentCount is number && data.sentCount >= 0)) &&
+        (!('failedCount' in data) || (data.failedCount is number && data.failedCount >= 0)) &&
+        isValidId(data.senderId) &&
+        (!('senderName' in data) || isValidString(data.senderName, 0, 100));
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Users (Public Profile vs Private PII Split Collection)
@@ -447,7 +488,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'title', 'location', 'institution', 'orgId',
               'role', 'specializations', 'yearsExperience', 'bio', 'photoUrl',
-              'onboardingCompleted', 'whatsappOptIn', 'updatedAt'
+              'onboardingCompleted', 'whatsappOptIn', 'emailOptOut', 'updatedAt'
             ])
           )
         );
@@ -480,7 +521,8 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'email', 'payoutUpiOrAccount', 'phone', 'whatsappOptIn',
                 'notifyNewColabs', 'notifyHypotheses', 'notifyAwards',
-                'notifyAcademy', 'whatsappOptInDate', 'updatedAt'
+                'notifyAcademy', 'whatsappOptInDate', 'emailOptOut',
+                'emailAlertsUpdatedAt', 'updatedAt'
               ])
             )
           );
@@ -829,6 +871,37 @@ service cloud.firestore {
       allow list: if isSuperAdminToken();
       allow create: if isValidId(broadcastId) && isSuperAdmin() &&
         isValidWhatsAppBroadcast(incoming()) &&
+        incoming().senderId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isValidId(broadcastId) && isSuperAdmin();
+    }
+
+    // Brevo Transactional Email Audit Logs (masked email only, owner/superadmin scoped)
+    match /email_logs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() &&
+        (isOwner(existing().actorId) || isOwner(existing().userId) || isSuperAdmin());
+      allow list: if isSignedIn() && (
+        existing().actorId == request.auth.uid ||
+        existing().userId == request.auth.uid ||
+        isSuperAdminToken()
+      );
+      allow create: if isValidId(logId) && isSignedIn() &&
+        isValidEmailLog(incoming()) &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(logId) && isSuperAdmin() &&
+        isValidEmailLog(incoming()) &&
+        incoming().actorId == existing().actorId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(logId) && isSuperAdmin();
+    }
+
+    // Super Admin Transactional Email Broadcast History
+    match /email_broadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isSuperAdmin();
+      allow list: if isSuperAdminToken();
+      allow create: if isValidId(broadcastId) && isSuperAdmin() &&
+        isValidEmailBroadcast(incoming()) &&
         incoming().senderId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if isValidId(broadcastId) && isSuperAdmin();

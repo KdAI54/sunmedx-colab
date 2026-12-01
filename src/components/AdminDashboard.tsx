@@ -7,6 +7,7 @@ import {
   ExternalLink,
   GraduationCap,
   Layers,
+  Mail,
   MessageSquare,
   Pin,
   Plus,
@@ -22,6 +23,8 @@ import type {
   AcademyEnrollment,
   Colab,
   ColabStatus,
+  EmailBroadcast,
+  EmailLog,
   Organization,
   PaymentRecord,
   PlatformConfig,
@@ -34,6 +37,7 @@ import { formatINR } from '../data/seedData';
 import { hasPermission } from '../lib/roles';
 import { RoleBadgeText, StatusIndicator } from './BrandPrimitives';
 import { AdminAcademyPanel } from './AdminAcademyPanel';
+import { AdminEmailPanel } from './AdminEmailPanel';
 
 type AdminTab =
   | 'overview'
@@ -42,6 +46,7 @@ type AdminTab =
   | 'organizations'
   | 'payments'
   | 'academy'
+  | 'email'
   | 'whatsapp'
   | 'config';
 
@@ -78,6 +83,8 @@ interface AdminDashboardProps {
   onSavePlatformConfig: (next: PlatformConfig) => Promise<void>;
   academyCourses?: AcademyCourse[];
   academyEnrollments?: AcademyEnrollment[];
+  emailLogs?: EmailLog[];
+  emailBroadcasts?: EmailBroadcast[];
   whatsappLogs?: WhatsAppLog[];
   whatsappBroadcasts?: WhatsAppBroadcast[];
   onSaveAcademyCourse?: (
@@ -109,6 +116,8 @@ export function AdminDashboard({
   onSavePlatformConfig,
   academyCourses = [],
   academyEnrollments = [],
+  emailLogs = [],
+  emailBroadcasts = [],
   whatsappLogs = [],
   whatsappBroadcasts = [],
   onSaveAcademyCourse,
@@ -229,6 +238,7 @@ export function AdminDashboard({
     { id: 'organizations', label: 'Organizations', icon: Building2 },
     { id: 'payments', label: 'Payments', icon: CreditCard },
     { id: 'academy', label: 'Academy', icon: GraduationCap, superOnly: true },
+    { id: 'email', label: 'Email Alerts', icon: Mail, superOnly: true },
     { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare, superOnly: true },
     { id: 'config', label: 'Platform Config', icon: Settings, superOnly: true },
   ];
@@ -779,6 +789,20 @@ export function AdminDashboard({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: EMAIL ALERTS CONTROL CENTER */}
+      {activeTab === 'email' && isSuper && (
+        <AdminEmailPanel
+          currentUser={currentUser}
+          users={users}
+          colabs={colabs}
+          payments={payments}
+          enrollments={academyEnrollments}
+          emailLogs={emailLogs}
+          emailBroadcasts={emailBroadcasts}
+          onToast={(msg) => onToast?.(msg)}
+        />
       )}
 
       {/* TAB: ACADEMY & WHATSAPP CONTROL CENTER */}

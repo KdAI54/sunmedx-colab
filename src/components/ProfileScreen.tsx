@@ -35,6 +35,7 @@ import {
   StatusIndicator,
 } from './BrandPrimitives';
 import { WhatsAppOptInCard } from './WhatsAppOptInCard';
+import { EmailPreferencesCard } from './EmailPreferencesCard';
 
 interface ProfileScreenProps {
   profile: UserProfile;
@@ -599,6 +600,13 @@ export function ProfileScreen({
           )}
         </div>
       </section>
+
+      {/* Transactional Email Notification Preferences */}
+      <EmailPreferencesCard
+        profile={profile}
+        onUpdated={onUpdateProfilePrefs}
+        onToast={onToast}
+      />
 
       {/* WhatsApp Notification Preferences */}
       <WhatsAppOptInCard
