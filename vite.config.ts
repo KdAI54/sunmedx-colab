@@ -727,7 +727,9 @@ export default defineConfig(({mode}) => {
             res.setHeader('Cache-Control', 'no-store');
             const hasApiKey = Boolean(resolveKey('BREVO_API_KEY'));
             const senderEmail = (
-              resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+              resolveKey('BREVO_SENDER_EMAIL') ||
+              resolveKey('BREVO_EMAIL_SENDER') ||
+              'noreply@sunmedx.com'
             ).trim();
             res.end(
               JSON.stringify({
@@ -841,7 +843,9 @@ export default defineConfig(({mode}) => {
               }
 
               const senderEmail = (
-                resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+                resolveKey('BREVO_SENDER_EMAIL') ||
+                resolveKey('BREVO_EMAIL_SENDER') ||
+                'noreply@sunmedx.com'
               ).trim();
 
               const brevoPayload: Record<string, unknown> = {
@@ -1011,7 +1015,9 @@ export default defineConfig(({mode}) => {
               }
 
               const senderEmail = (
-                resolveKey('BREVO_SENDER_EMAIL') || 'noreply@sunmedx.com'
+                resolveKey('BREVO_SENDER_EMAIL') ||
+                resolveKey('BREVO_EMAIL_SENDER') ||
+                'noreply@sunmedx.com'
               ).trim();
 
               let sentCount = 0;

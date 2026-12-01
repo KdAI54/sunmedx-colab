@@ -133,6 +133,7 @@ export interface WorkerEnv {
   OPENAI_API_KEY?: string;
   BREVO_API_KEY?: string;
   BREVO_SENDER_EMAIL?: string;
+  BREVO_EMAIL_SENDER?: string;
   BREVO_WHATSAPP_SENDER?: string;
 }
 
@@ -822,7 +823,9 @@ export default {
     if (url.pathname === '/api/email/status') {
       const hasApiKey = Boolean(env.BREVO_API_KEY);
       const senderEmail = (
-        env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+        env.BREVO_SENDER_EMAIL ||
+        env.BREVO_EMAIL_SENDER ||
+        'noreply@sunmedx.com'
       ).trim();
       return new Response(
         JSON.stringify({
@@ -923,7 +926,9 @@ export default {
         }
 
         const senderEmail = (
-          env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+          env.BREVO_SENDER_EMAIL ||
+          env.BREVO_EMAIL_SENDER ||
+          'noreply@sunmedx.com'
         ).trim();
         const brevoPayload: Record<string, unknown> = {
           sender: { name: 'SunMedX Colab', email: senderEmail },
@@ -1063,7 +1068,9 @@ export default {
         }
 
         const senderEmail = (
-          env.BREVO_SENDER_EMAIL || 'noreply@sunmedx.com'
+          env.BREVO_SENDER_EMAIL ||
+          env.BREVO_EMAIL_SENDER ||
+          'noreply@sunmedx.com'
         ).trim();
         let sentCount = 0;
         let failedCount = 0;
