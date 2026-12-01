@@ -11,8 +11,5 @@
   },
   "vars": {
     "BREVO_EMAIL_SENDER": "krishnadigitalai@gmail.com"
- "mail-alerts.js",
-  "Find BREVO_CONFIG",
-  "Update platformUrl,
-  "Commit_auto deploys" }
+  }
 }
